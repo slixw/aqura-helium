@@ -96,7 +96,9 @@ jobs:
         run: |
           set -eux
           cd build/src
-          python3 third_party/depot_tools/autoninja.py -C out/Default chrome
+          # Plain ninja: autoninja/siso needs a REAPI .sisoenv config
+          # (gclient sync) which the tarball checkout does not have.
+          ./buildtools/linux64/ninja -C out/Default chrome
 
       - name: Upload chrome binary
         if: success()
