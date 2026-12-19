@@ -1259,7 +1259,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/boosts.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,65 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1306,6 +1306,9 @@
 +  void MigratePendingZaps(content::RenderFrameHost* render_frame_host,
 +                           const GURL& url);
 +  void OnPendingZapsRead(base::Value value);
++  void MigratePendingFocus(content::RenderFrameHost* render_frame_host,
++                           const GURL& url);
++  void OnPendingFocusRead(base::Value value);
 +};
 +
 +namespace boosts {
@@ -1324,7 +1327,7 @@
 +#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_BOOSTS_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/boosts.cc
-@@ -0,0 +1,996 @@
+@@ -0,0 +1,1310 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1649,6 +1652,82 @@
 +  prefs->Set(prefs::kAquraBoosts, base::Value(std::move(boosts)));
 +}
 +
++std::vector<std::string> GetFocusSelectors(Profile* profile,
++                                           const std::string& host) {
++  std::vector<std::string> selectors;
++  const base::Value::Dict* dict = FindHostDict(profile, host);
++  if (!dict) {
++    return selectors;
++  }
++  const base::Value::List* list = dict->FindList("focus");
++  if (!list) {
++    return selectors;
++  }
++  for (const base::Value& value : *list) {
++    if (value.is_string()) {
++      selectors.push_back(value.GetString());
++    }
++  }
++  return selectors;
++}
++
++void AddFocusSelectors(Profile* profile,
++                       const std::string& host,
++                       const std::vector<std::string>& new_selectors) {
++  if (!profile || host.empty() || new_selectors.empty()) {
++    return;
++  }
++  PrefService* prefs = profile->GetPrefs();
++  base::Value::Dict boosts = prefs->GetDict(prefs::kAquraBoosts).Clone();
++  base::Value::Dict* host_dict = boosts.FindDict(host);
++  if (!host_dict) {
++    boosts.Set(host, base::Value::Dict());
++    host_dict = boosts.FindDict(host);
++  }
++  base::Value::List list;
++  if (const base::Value::List* existing = host_dict->FindList("focus")) {
++    list = existing->Clone();
++  }
++  for (const std::string& selector : new_selectors) {
++    bool present = false;
++    for (const base::Value& value : list) {
++      if (value.is_string() && value.GetString() == selector) {
++        present = true;
++        break;
++      }
++    }
++    if (!present) {
++      list.Append(base::Value(selector));
++    }
++  }
++  host_dict->Set("focus", std::move(list));
++  prefs->Set(prefs::kAquraBoosts, base::Value(std::move(boosts)));
++}
++
++void RemoveFocusSelector(Profile* profile,
++                         const std::string& host,
++                         const std::string& selector) {
++  if (!profile || host.empty()) {
++    return;
++  }
++  PrefService* prefs = profile->GetPrefs();
++  base::Value::Dict boosts = prefs->GetDict(prefs::kAquraBoosts).Clone();
++  base::Value::Dict* host_dict = boosts.FindDict(host);
++  if (!host_dict) {
++    return;
++  }
++  base::Value::List kept;
++  if (const base::Value::List* existing = host_dict->FindList("focus")) {
++    for (const base::Value& value : *existing) {
++      if (!value.is_string() || value.GetString() != selector) {
++        kept.Append(value.Clone());
++      }
++    }
++  }
++  host_dict->Set("focus", std::move(kept));
++  prefs->Set(prefs::kAquraBoosts, base::Value(std::move(boosts)));
++}
++
 +void AddZapSelectors(Profile* profile,
 +                     const std::string& host,
 +                     const std::vector<std::string>& new_selectors) {
@@ -1714,6 +1793,47 @@
 +    script += "]){try{document.querySelectorAll(sel)"
 +              ".forEach(e=>e.classList.add('aqura-zapped'));}catch(err){}}";
 +  }
++  std::vector<std::string> effective_focuses;
++  for (const std::string& selector : GetFocusSelectors(profile, host)) {
++    // Spotlighting <html>/<body> alone would blank the page; skip those.
++    if (selector != "html" && selector != "html > body") {
++      effective_focuses.push_back(selector);
++    }
++  }
++  if (!effective_focuses.empty()) {
++    std::string joined;
++    for (size_t i = 0; i < effective_focuses.size(); ++i) {
++      if (i != 0) {
++        joined += ",";
++      }
++      joined += effective_focuses[i];
++    }
++    const std::string is = ":is(" + joined + ")";
++    // Spotlight rules modeled on Zen's generated focus CSS: ancestors of
++    // the focused element become display:contents and everything outside
++    // the focused chain is hidden.
++    const std::string focus_css =
++        is + "{width:100%!important;max-width:70vw!important}" +
++        "html:has(" + is +
++        "){overflow:auto!important;height:auto!important}" +
++        "html:has(" + is +
++        ") body{display:flex!important;flex-direction:column!important;"
++        "align-items:safe center!important;justify-content:safe center!important;"
++        "box-sizing:border-box!important;min-height:100vh!important;"
++        "height:auto!important;overflow:visible!important;margin:0!important;"
++        "padding:48px 0!important}" +
++        "html:has(" + is + ") body *:has(" + is +
++        "){display:contents!important}" +
++        "html:has(" + is + ") body *:not(" + is + "," + is +
++        " *,:has(" + is + ")){display:none!important}";
++    script +=
++        "let fs=document.getElementById('aqura-boost-focus-style');"
++        "if(!fs){fs=document.createElement('style');"
++        "fs.id='aqura-boost-focus-style';"
++        "(document.head||document.documentElement).appendChild(fs);}"
++        "fs.textContent=" +
++        JsonEscape(focus_css) + ";";
++  }
 +  script += "})();";
 +  render_frame_host->ExecuteJavaScriptInIsolatedWorld(
 +      base::UTF8ToUTF16(script),
@@ -1734,11 +1854,13 @@
 +  style.textContent =
 +      '.aqura-zap-target{outline:2px solid #ff3b30!important;' +
 +      'outline-offset:-2px;background-color:rgba(255,59,48,.08)!important}' +
++      '.aqura-focus-target{outline:2px solid #3b82f6!important;' +
++      'outline-offset:-2px;background-color:rgba(59,130,246,.08)!important}' +
 +      '*{cursor:crosshair!important}';
 +  (document.head || document.documentElement).appendChild(style);
 +
-+  // Zen-style zap bar: bottom strip with helper text, chips for zapped
-+  // elements (with unzap), and a Done button.
++  // Zen-style zap bar: Zap/Focus mode buttons, helper text, chips for
++  // zapped/focused elements (with unzap/unfocus), and Done.
 +  const bar = document.createElement('div');
 +  bar.id = 'aqura-zap-bar';
 +  bar.style.cssText =
@@ -1747,9 +1869,16 @@
 +      'background:rgba(28,28,30,.96);' +
 +      'border-top:1px solid rgba(255,255,255,.14);' +
 +      'color:#fff;font:13px system-ui,sans-serif';
-+  const title = document.createElement('span');
-+  title.textContent = 'Boosts';
-+  title.style.fontWeight = '700';
++  const btnBase =
++      'height:30px;padding:0 12px;border:none;border-radius:8px;' +
++      'background:linear-gradient(0deg,#afafaf,#e5e5e5);color:#222;' +
++      'font:700 13px system-ui,sans-serif;cursor:pointer';
++  const zapBtn = document.createElement('button');
++  zapBtn.textContent = 'Zap';
++  zapBtn.style.cssText = btnBase;
++  const focusBtn = document.createElement('button');
++  focusBtn.textContent = 'Focus';
++  focusBtn.style.cssText = btnBase;
 +  const helper = document.createElement('span');
 +  helper.style.cssText = 'flex:1 1 auto;text-align:center;opacity:.8';
 +  helper.textContent = 'Click an element to zap it';
@@ -1759,16 +1888,29 @@
 +      'min-width:0;overflow-x:auto;white-space:nowrap';
 +  const done = document.createElement('button');
 +  done.textContent = 'Done';
-+  done.style.cssText =
-+      'height:30px;padding:0 12px;border:none;border-radius:8px;' +
-+      'background:linear-gradient(0deg,#afafaf,#e5e5e5);color:#222;' +
-+      'font:700 13px system-ui,sans-serif;cursor:pointer';
++  done.style.cssText = btnBase;
 +  done.addEventListener('click', () => cleanup());
-+  bar.append(title, helper, list, done);
++  bar.append(zapBtn, focusBtn, helper, list, done);
 +  document.documentElement.appendChild(bar);
 +
-+  const zapped = [];
++  let mode = 'zap';
++  const entries = [];  // {el, selector, kind: 'zap' | 'focus'}
 +  let current = null;
++
++  function setMode(m) {
++    mode = m;
++    zapBtn.style.cssText =
++        btnBase + (m === 'zap' ? 'background:#262626;color:#fff' : '');
++    focusBtn.style.cssText =
++        btnBase + (m === 'focus' ? 'background:#262626;color:#fff' : '');
++    clearHighlight();
++    helper.textContent = m === 'zap'
++        ? 'Click an element to zap it' : 'Click an element to focus it';
++  }
++  zapBtn.addEventListener('click', () => setMode('zap'));
++  focusBtn.addEventListener('click', () => setMode('focus'));
++  setMode('zap');
++
 +  function selectorFor(el) {
 +    const parts = [];
 +    while (el && el.nodeType === 1) {
@@ -1796,6 +1938,49 @@
 +    if (el.id) label += '#' + el.id;
 +    return label;
 +  }
++  function storePending(key, selector) {
++    try {
++      const prev = localStorage.getItem(key);
++      localStorage.setItem(key, prev ? prev + '\n' + selector : selector);
++    } catch (err) {}
++  }
++  function syncFocusStorage() {
++    try {
++      const sels = entries.filter(e => e.kind === 'focus')
++          .map(e => e.selector);
++      if (sels.length) {
++        localStorage.setItem('__aqura_focus__', sels.join('\n'));
++      } else {
++        localStorage.removeItem('__aqura_focus__');
++      }
++    } catch (err) {}
++  }
++  function applyFocusPreview() {
++    const sels = entries.filter(e => e.kind === 'focus')
++        .map(e => e.selector)
++        .filter(sel => sel !== 'html' && sel !== 'html > body');
++    let fs = document.getElementById('aqura-boost-focus-style');
++    if (!sels.length) {
++      if (fs) fs.remove();
++      return;
++    }
++    if (!fs) {
++      fs = document.createElement('style');
++      fs.id = 'aqura-boost-focus-style';
++      (document.head || document.documentElement).appendChild(fs);
++    }
++    const is = ':is(' + sels.join(',') + ')';
++    fs.textContent =
++        is + '{width:100%!important;max-width:70vw!important}' +
++        'html:has(' + is + '){overflow:auto!important;height:auto!important}' +
++        'html:has(' + is + ') body{display:flex!important;' +
++        'flex-direction:column!important;align-items:safe center!important;' +
++        'justify-content:safe center!important;box-sizing:border-box!important;' +
++        'min-height:100vh!important;height:auto!important;' +
++        'overflow:visible!important;margin:0!important;padding:48px 0!important}' +
++        'html:has(' + is + ') body *:has(' + is + '){display:contents!important}' +
++        'html:has(' + is + ') body *:not(' + is + ',' + is + ' *,:has(' + is + ')){display:none!important}';
++  }
 +  function addChip(entry) {
 +    const chip = document.createElement('span');
 +    chip.style.cssText =
@@ -1807,26 +1992,49 @@
 +        ? '…' + entry.selector.slice(-27) : entry.selector;
 +    const unzap = document.createElement('button');
 +    unzap.textContent = '×';
-+    unzap.title = 'Restore element';
++    unzap.title = entry.kind === 'zap' ? 'Restore element' : 'Unfocus element';
 +    unzap.style.cssText =
 +        'height:24px;min-width:24px;border:none;border-radius:8px;' +
 +        'background:linear-gradient(0deg,#afafaf,#e5e5e5);color:#222;' +
 +        'font:700 13px system-ui,sans-serif;cursor:pointer;line-height:1';
 +    unzap.addEventListener('click', () => {
-+      entry.el.classList.remove('aqura-zapped');
++      if (entry.kind === 'zap') {
++        entry.el.classList.remove('aqura-zapped');
++      } else {
++        syncFocusStorageAfterRemoval(entry);
++      }
 +      chip.remove();
-+      const i = zapped.indexOf(entry);
-+      if (i >= 0) zapped.splice(i, 1);
-+      if (!zapped.length) helper.textContent = 'Click an element to zap it';
++      const i = entries.indexOf(entry);
++      if (i >= 0) entries.splice(i, 1);
++      if (entry.kind === 'focus') applyFocusPreview();
++      if (!entries.length) {
++        helper.textContent = mode === 'zap'
++            ? 'Click an element to zap it' : 'Click an element to focus it';
++      }
 +    });
 +    chip.append(text, unzap);
 +    list.appendChild(chip);
 +  }
-+  function cleanup() {
++  function syncFocusStorageAfterRemoval(entry) {
++    try {
++      const remaining = entries.filter(
++          e => e.kind === 'focus' && e !== entry).map(e => e.selector);
++      if (remaining.length) {
++        localStorage.setItem('__aqura_focus__', remaining.join('\n'));
++      } else {
++        localStorage.removeItem('__aqura_focus__');
++      }
++    } catch (err) {}
++  }
++  function clearHighlight() {
 +    if (current && current.classList) {
 +      current.classList.remove('aqura-zap-target');
++      current.classList.remove('aqura-focus-target');
 +    }
 +    current = null;
++  }
++  function cleanup() {
++    clearHighlight();
 +    style.remove();
 +    bar.remove();
 +    window.__aquraZapActive = false;
@@ -1838,14 +2046,17 @@
 +    if (bar.contains(e.target)) return;
 +    if (current && current !== e.target && current.classList) {
 +      current.classList.remove('aqura-zap-target');
++      current.classList.remove('aqura-focus-target');
 +    }
 +    current = e.target;
 +    if (current && current.classList) {
-+      current.classList.add('aqura-zap-target');
++      current.classList.add(
++          mode === 'zap' ? 'aqura-zap-target' : 'aqura-focus-target');
 +    }
 +    if (current && current.tagName) {
-+      helper.textContent =
-+          'Zap: ' + previewFor(current) + ' — click to delete';
++      helper.textContent = (mode === 'zap' ? 'Zap: ' : 'Focus: ') +
++          previewFor(current) +
++          (mode === 'zap' ? ' — click to delete' : ' — click to focus');
 +    }
 +  }
 +  function onClick(e) {
@@ -1858,18 +2069,22 @@
 +      return;
 +    }
 +    const selector = selectorFor(target);
-+    try {
-+      const key = '__aqura_zaps__';
-+      const prev = localStorage.getItem(key);
-+      localStorage.setItem(key, prev ? prev + '\n' + selector : selector);
-+    } catch (err) {}
-+    target.classList.remove('aqura-zap-target');
-+    target.classList.add('aqura-zapped');
-+    if (current === target) current = null;
-+    const entry = {el: target, selector: selector};
-+    zapped.push(entry);
-+    addChip(entry);
-+    helper.textContent = 'Click an element to zap it';
++    clearHighlight();
++    if (mode === 'zap') {
++      storePending('__aqura_zaps__', selector);
++      target.classList.add('aqura-zapped');
++      const entry = {el: target, selector: selector, kind: 'zap'};
++      entries.push(entry);
++      addChip(entry);
++      helper.textContent = 'Click an element to zap it';
++    } else {
++      storePending('__aqura_focus__', selector);
++      const entry = {el: target, selector: selector, kind: 'focus'};
++      entries.push(entry);
++      addChip(entry);
++      applyFocusPreview();
++      helper.textContent = 'Click an element to focus it';
++    }
 +  }
 +  function onKey(e) {
 +    if (e.key === 'Escape') cleanup();
@@ -2022,6 +2237,40 @@
 +            base::StringPrintf(u"+ %zu more", zaps.size() - 4)));
 +      }
 +    }
++    contents_view->AddChildView(
++        std::make_unique<views::Label>(u"Focused components"));
++    const std::vector<std::string> focuses =
++        GetFocusSelectors(profile_, host_);
++    if (focuses.empty()) {
++      contents_view->AddChildView(std::make_unique<views::Label>(
++          u"None yet - use Focus mode in the zap bar."));
++    } else {
++      size_t shown_focus = 0;
++      for (const std::string& selector : focuses) {
++        if (shown_focus++ >= 4) {
++          break;
++        }
++        auto* row =
++            contents_view->AddChildView(std::make_unique<views::View>());
++        auto* row_layout = static_cast<views::BoxLayout*>(
++            row->SetLayoutManager(std::make_unique<views::BoxLayout>(
++                views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8)));
++        auto* selector_label =
++            row->AddChildView(std::make_unique<views::Label>(
++                base::UTF8ToUTF16(selector)));
++        selector_label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++        auto* row_spacer = row->AddChildView(std::make_unique<views::View>());
++        row_layout->SetFlexForView(row_spacer, 1);
++        row->AddChildView(std::make_unique<views::MdTextButton>(
++            base::BindRepeating(&BoostsEditor::OnRestoreFocusClicked,
++                                base::Unretained(this), selector),
++            u"Restore"));
++      }
++      if (focuses.size() > 4) {
++        contents_view->AddChildView(std::make_unique<views::Label>(
++            base::StringPrintf(u"+ %zu more", focuses.size() - 4)));
++      }
++    }
 +    contents_view->AddChildView(std::make_unique<views::Label>(
 +        u"Magic color applies on reload. Restored components return instantly."));
 +
@@ -2122,6 +2371,25 @@
 +  void OnThemePrefChanged(const std::string& pref_name) {
 +    if (card_view_) {
 +      card_view_->SchedulePaint();
++    }
++  }
++
++  void OnRestoreFocusClicked(const std::string& selector,
++                             views::Button* sender) {
++    RemoveFocusSelector(profile_, host_, selector);
++    if (sender && sender->parent() && sender->parent()->parent()) {
++      auto removed =
++          sender->parent()->parent()->RemoveChildView(sender->parent());
++    }
++    if (web_contents()) {
++      if (auto* rfh = web_contents()->GetPrimaryMainFrame()) {
++        rfh->ExecuteJavaScriptInIsolatedWorld(
++            base::UTF8ToUTF16(
++                "(()=>{const fs=document.getElementById("
++                "'aqura-boost-focus-style');if(fs)fs.remove();})()"),
++            content::RenderFrameHost::JavaScriptResultCallback(),
++            kBoostsWorldId);
++      }
 +    }
 +  }
 +
@@ -2238,6 +2506,7 @@
 +  }
 +  ApplyBoosts(render_frame_host, validated_url);
 +  MigratePendingZaps(render_frame_host, validated_url);
++  MigratePendingFocus(render_frame_host, validated_url);
 +}
 +
 +void BoostsObserver::WebContentsDestroyed() {
@@ -2293,6 +2562,54 @@
 +    rfh->ExecuteJavaScriptInIsolatedWorld(
 +        base::UTF8ToUTF16("localStorage.removeItem('" +
 +                          std::string(kPendingZapsKey) + "')"),
++        content::RenderFrameHost::JavaScriptResultCallback(),
++        kBoostsWorldId);
++    InjectBoosts(rfh, profile, web_contents()->GetLastCommittedURL());
++  }
++}
++
++
++void BoostsObserver::MigratePendingFocus(
++    content::RenderFrameHost* render_frame_host,
++    const GURL& url) {
++  render_frame_host->ExecuteJavaScriptInIsolatedWorld(
++      base::UTF8ToUTF16("localStorage.getItem('__aqura_focus__')"),
++      base::BindOnce(&BoostsObserver::OnPendingFocusRead,
++                     base::Unretained(this)),
++      kBoostsWorldId);
++}
++
++void BoostsObserver::OnPendingFocusRead(base::Value value) {
++  if (!web_contents() || !value.is_string()) {
++    return;
++  }
++  const std::string& joined = value.GetString();
++  if (joined.empty()) {
++    return;
++  }
++  std::vector<std::string> selectors;
++  size_t start = 0;
++  while (start <= joined.size()) {
++    const size_t nl = joined.find('\n', start);
++    std::string line = joined.substr(
++        start, nl == std::string::npos ? std::string::npos : nl - start);
++    if (!line.empty() && line.back() == '\r') {
++      line.pop_back();
++    }
++    if (!line.empty()) {
++      selectors.push_back(line);
++    }
++    if (nl == std::string::npos) {
++      break;
++    }
++    start = nl + 1;
++  }
++  Profile* profile = GetProfile(web_contents());
++  const std::string host = web_contents()->GetLastCommittedURL().host();
++  AddFocusSelectors(profile, host, selectors);
++  if (auto* rfh = web_contents()->GetPrimaryMainFrame()) {
++    rfh->ExecuteJavaScriptInIsolatedWorld(
++        base::UTF8ToUTF16("localStorage.removeItem('__aqura_focus__')"),
 +        content::RenderFrameHost::JavaScriptResultCallback(),
 +        kBoostsWorldId);
 +    InjectBoosts(rfh, profile, web_contents()->GetLastCommittedURL());
