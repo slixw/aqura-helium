@@ -68,7 +68,42 @@
  
  #include <algorithm>
  #include <iterator>
-@@ -9002,6 +9003,8 @@
+@@ -4843,6 +4844,34 @@
+   web_prefs->force_dark_mode_enabled =
+       prefs->GetBoolean(prefs::kWebKitForceDarkModeEnabled);
+ 
++  // Aqura Boosts magic color params for the host being navigated to.
++  web_prefs->aqura_boost_hue_deg = 0;
++  web_prefs->aqura_boost_saturation = 1;
++  web_prefs->aqura_boost_brightness = 1;
++  web_prefs->aqura_boost_contrast = 1;
++  web_prefs->aqura_boost_invert = false;
++  if (const base::Value::Dict* host_dict =
++          prefs->GetDict(prefs::kAquraBoosts).FindDict(
++              main_frame_site.GetSiteURL().host())) {
++    if (const base::Value::Dict* color = host_dict->FindDict("color")) {
++      if (auto hue = color->FindDouble("hueDeg")) {
++        web_prefs->aqura_boost_hue_deg = static_cast<float>(*hue);
++      }
++      if (auto saturation = color->FindDouble("saturation")) {
++        web_prefs->aqura_boost_saturation = static_cast<float>(*saturation);
++      }
++      if (auto brightness = color->FindDouble("brightness")) {
++        web_prefs->aqura_boost_brightness = static_cast<float>(*brightness);
++      }
++      if (auto contrast = color->FindDouble("contrast")) {
++        web_prefs->aqura_boost_contrast = static_cast<float>(*contrast);
++      }
++      if (auto invert = color->FindBool("smartInvert")) {
++        web_prefs->aqura_boost_invert = *invert;
++      }
++    }
++  }
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   web_prefs->always_show_focus =
+       prefs->GetBoolean(ash::prefs::kAccessibilityFocusHighlightEnabled);
+@@ -9002,6 +9031,8 @@
    // WebContentsObservers goes through the separate function, to ensure that the
    // (rare) additions of universal helpers are code reviewed by separate OWNERS.
    AttachUniversalWebContentsObservers(web_contents);
@@ -350,6 +385,213 @@
  // A boolean pref set to true if the Forward button should be visible on the
  // toolbar.
  inline constexpr char kShowForwardButton[] = "browser.show_forward_button";
+--- a/third_party/blink/public/mojom/webpreferences/web_preferences.mojom
++++ b/third_party/blink/public/mojom/webpreferences/web_preferences.mojom
+@@ -393,6 +393,13 @@
+   // color scheme.
+   bool force_dark_mode_enabled;
+ 
++  // Aqura Boosts magic color (per-host paint filter params).
++  float aqura_boost_hue_deg;
++  float aqura_boost_saturation;
++  float aqura_boost_brightness;
++  float aqura_boost_contrast;
++  bool aqura_boost_invert;
++
+   // Default (used if the page or UA doesn't override these) values for page
+   // scale limits. These are set directly on the WebView so there's no analogue
+   // in WebSettings.
+--- a/third_party/blink/renderer/core/frame/settings.json5
++++ b/third_party/blink/renderer/core/frame/settings.json5
+@@ -1065,6 +1065,35 @@
+       initial: false,
+       invalidate: ["ColorScheme", "Style", "Paint"],
+     },
++    {
++      name: "aquraBoostHueDeg",
++      initial: 0,
++      type: "float",
++      invalidate: ["Paint"],
++    },
++    {
++      name: "aquraBoostSaturation",
++      initial: 1,
++      type: "float",
++      invalidate: ["Paint"],
++    },
++    {
++      name: "aquraBoostBrightness",
++      initial: 1,
++      type: "float",
++      invalidate: ["Paint"],
++    },
++    {
++      name: "aquraBoostContrast",
++      initial: 1,
++      type: "float",
++      invalidate: ["Paint"],
++    },
++    {
++      name: "aquraBoostInvert",
++      initial: false,
++      invalidate: ["Paint"],
++    },
+ 
+     {
+       name: "navigatorPlatformOverride",
+--- a/third_party/blink/renderer/core/exported/web_view_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
+@@ -1937,6 +1937,11 @@
+ #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
+ 
+   settings->SetForceDarkModeEnabled(prefs.force_dark_mode_enabled);
++  settings->SetAquraBoostHueDeg(prefs.aqura_boost_hue_deg);
++  settings->SetAquraBoostSaturation(prefs.aqura_boost_saturation);
++  settings->SetAquraBoostBrightness(prefs.aqura_boost_brightness);
++  settings->SetAquraBoostContrast(prefs.aqura_boost_contrast);
++  settings->SetAquraBoostInvert(prefs.aqura_boost_invert);
+ 
+   settings->SetAccessibilityAlwaysShowFocus(prefs.always_show_focus);
+   settings->SetAutoplayPolicy(prefs.autoplay_policy);
+--- a/third_party/blink/renderer/platform/graphics/graphics_context.h
++++ b/third_party/blink/renderer/platform/graphics/graphics_context.h
+@@ -63,6 +63,10 @@
+ class PaintPreviewTracker;
+ }  // namespace paint_preview
+ 
++namespace cc {
++class ColorFilter;
++}
++
+ namespace blink {
+ 
+ class ContouredRect;
+@@ -143,6 +147,12 @@
+   DarkModeFilter::ElementRole role;
+   bool enabled;
+   SkColor contrast_color = 0;
++  // Aqura Boosts magic color params (identity = off).
++  float aqura_boost_hue_deg = 0;
++  float aqura_boost_saturation = 1;
++  float aqura_boost_brightness = 1;
++  float aqura_boost_contrast = 1;
++  bool aqura_boost_invert = false;
+ };
+ 
+ struct ImageAutoDarkMode : AutoDarkMode {
+@@ -197,6 +207,8 @@
+   }
+ 
+   DarkModeFilter* GetDarkModeFilter();
++  cc::ColorFilter* GetAquraBoostFilter(
++      const AutoDarkMode& auto_dark_mode);
+   DarkModeFilter* GetDarkModeFilterForImage(
+       const ImageAutoDarkMode& auto_dark_mode);
+ 
+@@ -593,6 +605,7 @@
+ #endif
+ 
+   std::unique_ptr<DarkModeFilter> dark_mode_filter_;
++  sk_sp<cc::ColorFilter> aqura_boost_filter_;
+ 
+   Vector<bool> auto_dark_mode_states_;
+   bool printing_ = false;
+--- a/third_party/blink/renderer/platform/graphics/graphics_context.cc
++++ b/third_party/blink/renderer/platform/graphics/graphics_context.cc
+@@ -43,6 +43,7 @@
+ #include "third_party/blink/renderer/platform/geometry/skia_geometry_utils.h"
+ #include "third_party/blink/renderer/platform/geometry/stroke_data.h"
+ #include "third_party/blink/renderer/platform/graphics/dark_mode_settings_builder.h"
++#include "third_party/blink/renderer/platform/graphics/aqura_boost_color_filter.h"
+ #include "third_party/blink/renderer/platform/graphics/graphics_context_state_saver.h"
+ #include "third_party/blink/renderer/platform/graphics/paint/paint_canvas.h"
+ #include "third_party/blink/renderer/platform/graphics/paint/paint_controller.h"
+@@ -78,12 +79,19 @@
+ SkColor4f DarkModeColor(GraphicsContext& context,
+                         const SkColor4f& color,
+                         const AutoDarkMode& auto_dark_mode) {
++  SkColor4f result = color;
+   if (auto_dark_mode.enabled && !context.IsAutoDarkModePaused()) {
+-    return context.GetDarkModeFilter()->InvertColorIfNeeded(
++    result = context.GetDarkModeFilter()->InvertColorIfNeeded(
+         color, auto_dark_mode.role,
+         SkColor4f::FromColor(auto_dark_mode.contrast_color));
+   }
+-  return color;
++  // Aqura Boosts magic color: per-host paint-time color transform,
++  // applied after forced dark mode (identity when no boost matches).
++  if (cc::ColorFilter* aqura_filter =
++          context.GetAquraBoostFilter(auto_dark_mode)) {
++    result = aqura_filter->FilterColor(result);
++  }
++  return result;
+ }
+ 
+ InterpolationQuality ComputeInterpolationQuality(const gfx::SizeF& src,
+@@ -245,6 +253,18 @@
+   return dark_mode_filter_.get();
+ }
+ 
++cc::ColorFilter* GraphicsContext::GetAquraBoostFilter(
++    const AutoDarkMode& auto_dark_mode) {
++  if (!aqura_boost_filter_) {
++    aqura_boost_filter_ = AquraBoostColorFilter::Create(
++        auto_dark_mode.aqura_boost_hue_deg,
++        auto_dark_mode.aqura_boost_saturation,
++        auto_dark_mode.aqura_boost_brightness,
++        auto_dark_mode.aqura_boost_contrast, auto_dark_mode.aqura_boost_invert);
++  }
++  return aqura_boost_filter_.get();
++}
++
+ DarkModeFilter* GraphicsContext::GetDarkModeFilterForImage(
+     const ImageAutoDarkMode& auto_dark_mode) {
+   if (!auto_dark_mode.enabled)
+--- a/third_party/blink/renderer/core/paint/paint_auto_dark_mode.h
++++ b/third_party/blink/renderer/core/paint/paint_auto_dark_mode.h
+@@ -7,6 +7,8 @@
+ 
+ #include "third_party/blink/renderer/core/core_export.h"
+ #include "third_party/blink/renderer/core/css/properties/longhands.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/core/frame/settings.h"
+ #include "third_party/blink/renderer/core/style/computed_style.h"
+ #include "third_party/blink/renderer/platform/graphics/graphics_context.h"
+ #include "ui/display/screen_info.h"
+@@ -17,9 +19,21 @@
+ 
+ inline AutoDarkMode PaintAutoDarkMode(const ComputedStyle& style,
+                                       DarkModeFilter::ElementRole role) {
+-  return AutoDarkMode(
++  AutoDarkMode mode(
+       role, style.ForceDark(),
+       style.VisitedDependentColorFast(GetCSSPropertyBackgroundColor()).Rgb());
++  // Aqura Boosts magic color params for this frame (per-host, set from
++  // the aqura.boosts pref via WebPreferences; identity when no boost).
++  if (LocalFrame* frame = style.GetLocalFrame()) {
++    if (Settings* settings = frame->GetSettings()) {
++      mode.aqura_boost_hue_deg = settings->GetAquraBoostHueDeg();
++      mode.aqura_boost_saturation = settings->GetAquraBoostSaturation();
++      mode.aqura_boost_brightness = settings->GetAquraBoostBrightness();
++      mode.aqura_boost_contrast = settings->GetAquraBoostContrast();
++      mode.aqura_boost_invert = settings->GetAquraBoostInvert();
++    }
++  }
++  return mode;
+ }
+ 
+ inline AutoDarkMode PaintAutoDarkMode(DarkModeFilter::ElementRole role,
+--- a/third_party/blink/renderer/platform/BUILD.gn
++++ b/third_party/blink/renderer/platform/BUILD.gn
+@@ -1013,6 +1013,8 @@
+     "graphics/dark_mode_color_classifier.h",
+     "graphics/dark_mode_color_filter.cc",
+     "graphics/dark_mode_color_filter.h",
++    "graphics/aqura_boost_color_filter.cc",
++    "graphics/aqura_boost_color_filter.h",
+     "graphics/dark_mode_filter.cc",
+     "graphics/dark_mode_filter.h",
+     "graphics/dark_mode_image_cache.h",
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/aqura_theme.h
 @@ -0,0 +1,81 @@
@@ -1082,7 +1324,7 @@
 +#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_BOOSTS_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/boosts.cc
-@@ -0,0 +1,885 @@
+@@ -0,0 +1,996 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1109,6 +1351,8 @@
 +#include "content/public/browser/web_contents.h"
 +#include "ui/gfx/geometry/rect.h"
 +#include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/button/checkbox.h"
++#include "ui/views/controls/slider.h"
 +#include "ui/views/controls/label.h"
 +#include "ui/views/controls/textfield/textfield.h"
 +#include "ui/views/layout/box_layout.h"
@@ -1342,6 +1586,66 @@
 +    }
 +  }
 +  host_dict->Set(kBoostZapKey, std::move(kept));
++  prefs->Set(prefs::kAquraBoosts, base::Value(std::move(boosts)));
++}
++
++struct BoostColorParams {
++  float hue_deg = 0;
++  float saturation = 1;
++  float brightness = 1;
++  float contrast = 1;
++  bool invert = false;
++};
++
++// Field names mirror Zen's nsZenBoostData color fields.
++BoostColorParams GetBoostColor(Profile* profile, const std::string& host) {
++  BoostColorParams params;
++  const base::Value::Dict* dict = FindHostDict(profile, host);
++  if (!dict) {
++    return params;
++  }
++  const base::Value::Dict* color = dict->FindDict("color");
++  if (!color) {
++    return params;
++  }
++  if (auto hue = color->FindDouble("hueDeg")) {
++    params.hue_deg = static_cast<float>(*hue);
++  }
++  if (auto saturation = color->FindDouble("saturation")) {
++    params.saturation = static_cast<float>(*saturation);
++  }
++  if (auto brightness = color->FindDouble("brightness")) {
++    params.brightness = static_cast<float>(*brightness);
++  }
++  if (auto contrast = color->FindDouble("contrast")) {
++    params.contrast = static_cast<float>(*contrast);
++  }
++  if (auto invert = color->FindBool("smartInvert")) {
++    params.invert = *invert;
++  }
++  return params;
++}
++
++void SetBoostColor(Profile* profile,
++                   const std::string& host,
++                   const BoostColorParams& params) {
++  if (!profile || host.empty()) {
++    return;
++  }
++  PrefService* prefs = profile->GetPrefs();
++  base::Value::Dict boosts = prefs->GetDict(prefs::kAquraBoosts).Clone();
++  base::Value::Dict* host_dict = boosts.FindDict(host);
++  if (!host_dict) {
++    boosts.Set(host, base::Value::Dict());
++    host_dict = boosts.FindDict(host);
++  }
++  base::Value::Dict color;
++  color.Set("hueDeg", static_cast<double>(params.hue_deg));
++  color.Set("saturation", static_cast<double>(params.saturation));
++  color.Set("brightness", static_cast<double>(params.brightness));
++  color.Set("contrast", static_cast<double>(params.contrast));
++  color.Set("smartInvert", params.invert);
++  host_dict->Set("color", std::move(color));
 +  prefs->Set(prefs::kAquraBoosts, base::Value(std::move(boosts)));
 +}
 +
@@ -1648,6 +1952,40 @@
 +        base::UTF8ToUTF16(GetBoostCss(profile_, host_)));
 +    text_field_->SetPreferredSize({576, 180});
 +    contents_layout->SetFlexForView(text_field_, 1);
++    contents_view->AddChildView(
++        std::make_unique<views::Label>(u"Magic color"));
++    const BoostColorParams color_params = GetBoostColor(profile_, host_);
++    auto add_slider_row = [&](const std::u16string& label_text, float min_v,
++                              float max_v, float step, float initial,
++                              views::Slider** out) {
++      auto* row =
++          contents_view->AddChildView(std::make_unique<views::View>());
++      auto* row_layout = static_cast<views::BoxLayout*>(
++          row->SetLayoutManager(std::make_unique<views::BoxLayout>(
++              views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8)));
++      auto* label =
++          row->AddChildView(std::make_unique<views::Label>(label_text));
++      label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++      auto* slider = row->AddChildView(std::make_unique<views::Slider>());
++      *out = slider;
++      base::flat_set<float> allowed;
++      for (float v = min_v; v <= max_v + 0.001f; v += step) {
++        allowed.insert((v - min_v) / (max_v - min_v));
++      }
++      slider->SetAllowedValues(&allowed);
++      slider->SetValue((initial - min_v) / (max_v - min_v));
++      row_layout->SetFlexForView(slider, 1);
++    };
++    add_slider_row(u"Hue", 0, 360, 5, color_params.hue_deg, &hue_slider_);
++    add_slider_row(u"Saturation", 0, 2, 0.05f, color_params.saturation,
++                   &saturation_slider_);
++    add_slider_row(u"Brightness", 0.2f, 1.8f, 0.05f, color_params.brightness,
++                   &brightness_slider_);
++    add_slider_row(u"Contrast", 0.2f, 1.8f, 0.05f, color_params.contrast,
++                   &contrast_slider_);
++    invert_checkbox_ = contents_view->AddChildView(
++        std::make_unique<views::Checkbox>(u"Smart invert"));
++    invert_checkbox_->SetChecked(color_params.invert);
 +
 +    // Deleted components (zapped selectors) with in-place restore,
 +    // mirroring Zen Boosts' component list.
@@ -1685,7 +2023,7 @@
 +      }
 +    }
 +    contents_view->AddChildView(std::make_unique<views::Label>(
-+        u"Restored components return after reloading the page."));
++        u"Magic color applies on reload. Restored components return instantly."));
 +
 +    auto* button_row =
 +        contents_view->AddChildView(std::make_unique<views::View>());
@@ -1788,6 +2126,16 @@
 +  }
 +
 +  void OnSaveClicked(views::Button* sender) {
++    if (profile_ && hue_slider_ && saturation_slider_ && brightness_slider_ &&
++        contrast_slider_ && invert_checkbox_) {
++      BoostColorParams params;
++      params.hue_deg = hue_slider_->GetValue() * 360.f;
++      params.saturation = saturation_slider_->GetValue() * 2.f;
++      params.brightness = 0.2f + brightness_slider_->GetValue() * 1.6f;
++      params.contrast = 0.2f + contrast_slider_->GetValue() * 1.6f;
++      params.invert = invert_checkbox_->GetChecked();
++      SetBoostColor(profile_, host_, params);
++    }
 +    if (profile_ && text_field_) {
 +      SetBoostCss(profile_, host_,
 +                  base::UTF16ToUTF8(text_field_->GetText()));
@@ -1847,6 +2195,11 @@
 +  std::unique_ptr<views::Widget> widget_;
 +  raw_ptr<views::Widget> anchor_widget_ = nullptr;
 +  raw_ptr<views::TextField> text_field_ = nullptr;
++  raw_ptr<views::Slider> hue_slider_ = nullptr;
++  raw_ptr<views::Slider> saturation_slider_ = nullptr;
++  raw_ptr<views::Slider> brightness_slider_ = nullptr;
++  raw_ptr<views::Slider> contrast_slider_ = nullptr;
++  raw_ptr<views::Checkbox> invert_checkbox_ = nullptr;
 +  raw_ptr<Profile> profile_ = nullptr;
 +  std::string host_;
 +  base::RepeatingTimer animation_timer_;
@@ -1968,3 +2321,167 @@
 +}
 +
 +}  // namespace boosts
+--- /dev/null
++++ b/third_party/blink/renderer/platform/graphics/aqura_boost_color_filter.h
+@@ -0,0 +1,34 @@
++// Copyright 2026 The Aqura Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_AQURA_BOOST_COLOR_FILTER_H_
++#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_AQURA_BOOST_COLOR_FILTER_H_
++
++#include "third_party/blink/renderer/platform/platform_export.h"
++#include "third_party/skia/include/core/SkRefCnt.h"
++
++namespace cc {
++class ColorFilter;
++}
++
++namespace blink {
++
++// Aqura Boosts magic color: per-color transform applied at paint time,
++// modeled on DarkModeColorFilter (forced dark mode). Implemented as a
++// serializable SkColorMatrix composition (hue-rotate x saturate x
++// brightness/contrast x optional invert) because paint ops cross to the
++// GPU process, where only built-in cc::ColorFilter types survive.
++class PLATFORM_EXPORT AquraBoostColorFilter {
++ public:
++  // Returns nullptr when the parameters are the identity transform.
++  static sk_sp<cc::ColorFilter> Create(float hue_deg,
++                                       float saturation,
++                                       float brightness,
++                                       float contrast,
++                                       bool invert);
++};
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_AQURA_BOOST_COLOR_FILTER_H_
+--- /dev/null
++++ b/third_party/blink/renderer/platform/graphics/aqura_boost_color_filter.cc
+@@ -0,0 +1,124 @@
++// Copyright 2026 The Aqura Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Recon notes (Task 2 of docs/superpowers/plans/2026-12-19-glance-boosts-magic-color.md):
++// - Carrier: AutoDarkMode (graphics_context.h), populated per element by
++//   PaintAutoDarkMode() helpers (core/paint/paint_auto_dark_mode.h) from
++//   generated blink Settings fields (settings.json5), themselves fed by
++//   WebPreferences mojom fields set in ChromeContentBrowserClient::
++//   OverrideWebPreferences beside force_dark_mode_enabled. The
++//   process-global GetCurrentDarkModeSettings() static was rejected:
++//   it cannot vary per host.
++// - Factory: cc::ColorFilter::MakeMatrix(float[20]) (serializable
++//   kMatrix type). Matrices are composed by hand below.
++// - Apply point: DarkModeColor() in graphics_context.cc, after the
++//   forced-dark-mode invert, via GraphicsContext::GetAquraBoostFilter().
++
++#include "third_party/blink/renderer/platform/graphics/aqura_boost_color_filter.h"
++
++#include <array>
++#include <cmath>
++
++#include "cc/paint/color_filter.h"
++
++namespace blink {
++namespace {
++
++using Matrix = std::array<float, 20>;
++
++// Returns out = a * b (b applied first to column color vectors).
++void Multiply(const Matrix& a, const Matrix& b, Matrix& out) {
++  Matrix result{};
++  for (int row = 0; row < 4; ++row) {
++    for (int col = 0; col < 4; ++col) {
++      float sum = 0;
++      for (int k = 0; k < 4; ++k) {
++        sum += a[row * 5 + k] * b[k * 5 + col];
++      }
++      result[row * 5 + col] = sum;
++    }
++    float offset = a[row * 5 + 4];
++    for (int k = 0; k < 4; ++k) {
++      offset += a[row * 5 + k] * b[k * 5 + 4];
++    }
++    result[row * 5 + 4] = offset;
++  }
++  out = result;
++}
++
++Matrix IdentityMatrix() {
++  return Matrix{1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
++}
++
++// Standard luma-axis hue rotation matrix (SVG feColorMatrix hueRotate).
++Matrix HueRotateMatrix(float degrees) {
++  const float radians = degrees * 3.14159265f / 180.f;
++  const float c = std::cos(radians);
++  const float s = std::sin(radians);
++  return Matrix{0.213f + c * 0.787f - s * 0.213f,
++                0.715f - c * 0.715f - s * 0.072f,
++                0.072f - c * 0.072f + s * 0.928f, 0, 0,
++                0.213f - c * 0.213f + s * 0.143f,
++                0.715f + c * 0.285f + s * 0.140f,
++                0.072f - c * 0.072f - s * 0.283f, 0, 0,
++                0.213f - c * 0.213f - s * 0.787f,
++                0.715f - c * 0.715f + s * 0.715f,
++                0.072f + c * 0.928f + s * 0.072f, 0, 0,
++                0, 0, 0, 1, 0};
++}
++
++// Standard SVG saturation matrix.
++Matrix SaturateMatrix(float saturation) {
++  const float s = saturation;
++  return Matrix{0.213f + 0.787f * s, 0.715f - 0.715f * s,
++                0.072f - 0.072f * s, 0, 0,
++                0.213f - 0.213f * s, 0.715f + 0.285f * s,
++                0.072f - 0.072f * s, 0, 0,
++                0.213f - 0.213f * s, 0.715f - 0.715f * s,
++                0.072f + 0.928f * s, 0, 0,
++                0, 0, 0, 1, 0};
++}
++
++Matrix BrightnessContrastMatrix(float brightness, float contrast) {
++  const float scale = brightness * contrast;
++  const float offset = (1.f - contrast) * 0.5f;
++  return Matrix{scale, 0, 0, 0, offset, 0, scale, 0, 0, offset,
++                0, 0, scale, 0, offset, 0, 0, 0, 1, 0};
++}
++
++Matrix InvertMatrix() {
++  return Matrix{-1, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, -1, 0, 1, 0, 0, 0, 1, 0};
++}
++
++}  // namespace
++
++// static
++sk_sp<cc::ColorFilter> AquraBoostColorFilter::Create(float hue_deg,
++                                                     float saturation,
++                                                     float brightness,
++                                                     float contrast,
++                                                     bool invert) {
++  if (hue_deg == 0 && saturation == 1 && brightness == 1 && contrast == 1 &&
++      !invert) {
++    return nullptr;  // Identity: no filtering (matches Zen's no-op boost).
++  }
++  Matrix result = IdentityMatrix();
++  Matrix next;
++  // Order: invert first (smart invert), then hue, saturation, and
++  // brightness/contrast last. Each step post-multiplies the accumulator:
++  // result = step * result applies the previous result first.
++  if (invert) {
++    Multiply(InvertMatrix(), result, next);
++    result = next;
++  }
++  Multiply(HueRotateMatrix(hue_deg), result, next);
++  result = next;
++  Multiply(SaturateMatrix(saturation), result, next);
++  result = next;
++  Multiply(BrightnessContrastMatrix(brightness, contrast), result, next);
++  result = next;
++  return cc::ColorFilter::MakeMatrix(result.data());
++}
++
++}  // namespace blink
