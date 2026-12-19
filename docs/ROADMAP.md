@@ -24,7 +24,7 @@ Zen is Firefox/XUL, this is Chromium/C++ — so they are reimplemented:
       highlight, click to delete that component; the selector is
       re-applied on every visit to the site). Stored per host in the
       `aqura.boosts` pref; injected via isolated-world scripts on page
-      load, in a matching rounded editor card with prominent Save.
+      load, in a matching squircle/mica editor card with prominent Save.
       The zapper shows a Zen-style bottom pill bar and red hover
       highlight with crosshair cursor. Zap selections travel via
       localStorage and are migrated into the pref on the next load.
@@ -34,9 +34,12 @@ Zen is Firefox/XUL, this is Chromium/C++ — so they are reimplemented:
 - [x] Glance peek preview: `patches/helium/ui/add-glance.patch` adds
       "Open in Glance" to the link context menu and a floating
       WebContents panel (closes on click-outside / window close),
-      restyled to match Zen/Arc: themed rounded card (20px corners,
-      bubble background) with a header showing the page title plus
+      restyled to match Zen/Arc: squircle card (superellipse corners,
+      mica-style translucent bubble background) over a dimmed browser
+      window, with a header showing the page title plus
       "Open in tab" (split into a real tab, like Zen) and Close.
+      Opening animates along Zen's arc (400ms, 30px lift) from the
+      click point.
       Patch verified against Chromium 159 sources; not yet compiled
       (needs CI) and Esc-to-close is still TODO.
 - [x] Glance settings toggle (`aqura.glance.enabled`, Appearance page,

@@ -154,7 +154,7 @@
  #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
  #include "chrome/common/chrome_switches.h"
  #include "chrome/common/pref_names.h"
-@@ -333,6 +335,32 @@
+@@ -333,6 +335,44 @@
        break;
      }
  
@@ -179,7 +179,19 @@
 +          browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
 +      if (anchor_view && GetProfile() &&
 +          GetProfile()->GetPrefs()->GetBoolean(prefs::kAquraGlanceEnabled)) {
-+        GlancePanel::Show(anchor_view, GetProfile(), params_.link_url);
++        // Arc origin: the click point in screen coordinates (params_ x/y
++        // are in the source frame's coordinate space).
++        gfx::Point origin;
++        if (auto* contents = GetWebContents()) {
++          if (auto* native_view = contents->GetView()->GetNativeView()) {
++            const gfx::Rect bounds_in_screen =
++                native_view->GetBoundsInScreen();
++            origin = gfx::Point(bounds_in_screen.x() + params_.x,
++                                bounds_in_screen.y() + params_.y);
++          }
++        }
++        GlancePanel::Show(anchor_view, GetProfile(), params_.link_url,
++                          origin);
 +      }
 +      break;
 +    }
@@ -244,7 +256,7 @@
  inline constexpr char kShowForwardButton[] = "browser.show_forward_button";
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,92 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -255,7 +267,10 @@
 +#include <memory>
 +
 +#include "base/memory/raw_ptr.h"
++#include "base/timer/timer.h"
 +#include "content/public/browser/web_contents_observer.h"
++#include "ui/gfx/geometry/point.h"
++#include "ui/gfx/geometry/rect.h"
 +#include "ui/views/widget/widget_observer.h"
 +#include "url/gurl.h"
 +
@@ -274,17 +289,22 @@
 +}  // namespace views
 +
 +// GlancePanel is Aqura's peek preview, modeled on Zen Browser's Glance
-+// and Arc's glance cards: a floating rounded panel over the browser
-+// window hosting its own WebContents, without creating a tab. It shows
-+// the previewed page's title and offers "Open in tab" (split out into a
-+// real tab) and "Close". It closes itself when deactivated (click
-+// outside) or when the browser window it is anchored to closes.
++// and Arc's glance cards: a floating squircle panel over a dimmed
++// browser window, hosting its own WebContents without creating a tab.
++// It opens with Zen's arc animation (grow from the click point with a
++// 30px lift over 400ms), shows the page title, and offers "Open in tab"
++// (split into a real tab, like Zen) and "Close". It closes itself on
++// backdrop click, deactivation, or when the anchored window closes.
 +class GlancePanel : public views::WidgetObserver,
 +                    public content::WebContentsObserver {
 + public:
++  // |origin_in_screen| is where the arc animation starts (the click
++  // point); an empty point falls back to the top-center of the anchor
++  // window (used by Shift+click, which has no click point handy).
 +  static void Show(views::View* anchor_view,
 +                   Profile* profile,
-+                   const GURL& url);
++                   const GURL& url,
++                   const gfx::Point& origin_in_screen = gfx::Point());
 +
 +  GlancePanel(const GlancePanel&) = delete;
 +  GlancePanel& operator=(const GlancePanel&) = delete;
@@ -294,14 +314,19 @@
 +  GlancePanel();
 +  void ShowPanel(views::View* anchor_view,
 +                 Profile* profile,
-+                 const GURL& url);
++                 const GURL& url,
++                 const gfx::Point& origin_in_screen);
 +  void Close();
++  void RemoveBackdrop();
 +  void OnCloseClicked(views::Button* sender);
 +  void OnOpenInTabClicked(views::Button* sender);
++  void OnAnimationTick();
 +
 +  // views::WidgetObserver:
 +  void OnWidgetDestroying(views::Widget* widget) override;
 +  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
++  void OnWidgetBoundsChanged(views::Widget* widget,
++                             const gfx::Rect& new_bounds) override;
 +
 +  // content::WebContentsObserver:
 +  void DidFinishLoad(content::RenderFrameHost* render_frame_host,
@@ -313,12 +338,20 @@
 +  raw_ptr<views::Widget> anchor_widget_ = nullptr;
 +  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
 +  raw_ptr<views::Label> title_label_ = nullptr;
++  raw_ptr<views::View> backdrop_ = nullptr;
++  bool anchor_destroying_ = false;
++
++  // Arc open animation (Zen: 400ms, 30px mid-flight lift).
++  base::RepeatingTimer animation_timer_;
++  base::TimeTicks animation_start_;
++  gfx::Rect start_bounds_;
++  gfx::Rect final_bounds_;
 +};
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_GLANCE_PANEL_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.cc
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,382 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -326,6 +359,7 @@
 +#include "chrome/browser/ui/views/renderer_context_menu/glance_panel.h"
 +
 +#include <algorithm>
++#include <cmath>
 +#include <utility>
 +
 +#include "base/functional/bind.h"
@@ -347,28 +381,101 @@
 +#include "ui/views/view.h"
 +#include "ui/views/widget/widget.h"
 +#include "cc/paint/paint_flags.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
 +
 +namespace {
 +
-+// Card surface matching Zen/Arc glance panels: fully rounded rect filled
-+// with the theme bubble background (light/dark aware via ColorProvider).
-+class RoundedCardView : public views::View {
++// Builds a squircle (superellipse-cornered) rounded-rect path, matching
++// Zen's `corner-shape: round` glance cards more closely than circular
++// corners. Exponent 0.5 in the parametric form is the n=4 superellipse.
++SkPath BuildSquirclePath(const gfx::Rect& rect, float radius) {
++  auto super_pow = [](float v) {
++    return std::copysign(std::pow(std::fabs(v), 0.5f), v);
++  };
++  struct Corner {
++    float cx;
++    float cy;
++    float start_deg;
++  };
++  const float x = static_cast<float>(rect.x());
++  const float y = static_cast<float>(rect.y());
++  const float right = x + rect.width();
++  const float bottom = y + rect.height();
++  const Corner corners[4] = {
++      {x + radius, y + radius, 180.f},          // top-left: 180..270
++      {right - radius, y + radius, 270.f},      // top-right: 270..360
++      {right - radius, bottom - radius, 0.f},   // bottom-right: 0..90
++      {x + radius, bottom - radius, 90.f},      // bottom-left: 90..180
++  };
++  SkPathBuilder builder;
++  bool first = true;
++  for (const Corner& corner : corners) {
++    for (int i = 0; i <= 12; ++i) {
++      const float theta =
++          (corner.start_deg + i * 7.5f) * 3.14159265f / 180.f;
++      const float px = corner.cx + radius * super_pow(std::cos(theta));
++      const float py = corner.cy + radius * super_pow(std::sin(theta));
++      if (first) {
++        builder.moveTo(px, py);
++        first = false;
++      } else {
++        builder.lineTo(px, py);
++      }
++    }
++  }
++  builder.close();
++  return builder.detach();
++}
++
++// Card surface: squircle filled with the theme bubble background at
++// ~92% opacity over a translucent widget — a mica-style tint that lets
++// the page behind the panel show through slightly (true backdrop blur
++// is not available to plain Aura widgets; see ROADMAP notes).
++class SquircleCardView : public views::View {
 + public:
-+  explicit RoundedCardView(float radius) : radius_(radius) {}
++  explicit SquircleCardView(float radius) : radius_(radius) {}
 +
 + protected:
 +  void OnPaint(gfx::Canvas* canvas) override {
 +    cc::PaintFlags flags;
 +    flags.setAntiAlias(true);
 +    const ui::ColorProvider* color_provider = GetColorProvider();
-+    flags.setColor(color_provider
-+                        ? color_provider->GetColor(ui::kColorBubbleBackground)
-+                        : SK_ColorWHITE);
-+    canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), radius_, flags);
++    const SkColor base_color =
++        color_provider ? color_provider->GetColor(ui::kColorBubbleBackground)
++                       : SK_ColorWHITE;
++    flags.setColor(SkColorSetA(base_color, 235));
++    canvas->DrawPath(BuildSquirclePath(GetLocalBounds(), radius_), flags);
 +  }
 +
 + private:
 +  float radius_;
++};
++
++// Translucent dim layer inserted at the top of the browser window's
++// root view while Glance is open (Zen's glance backdrop). Clicking it
++// closes Glance, mirroring Zen/Arc behaviour.
++class BackdropView : public views::View {
++ public:
++  explicit BackdropView(base::RepeatingCallback<void()> on_click)
++      : on_click_(std::move(on_click)) {}
++
++ protected:
++  void OnPaint(gfx::Canvas* canvas) override {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(SkColorSetARGB(96, 0, 0, 0));
++    canvas->DrawRect(GetLocalBounds(), flags);
++  }
++
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    on_click_.Run();
++    return true;
++  }
++
++ private:
++  base::RepeatingCallback<void()> on_click_;
 +};
 +
 +std::unique_ptr<content::WebContents> CreateWebContents(Profile* profile,
@@ -384,17 +491,21 @@
 +  return web_contents;
 +}
 +
++constexpr int kAnimationDurationMs = 400;  // Zen glance default.
++constexpr int kArcLiftPx = 30;             // Zen MAX_ARC_HEIGHT.
++
 +}  // namespace
 +
 +// static
 +void GlancePanel::Show(views::View* anchor_view,
 +                       Profile* profile,
-+                       const GURL& url) {
++                       const GURL& url,
++                       const gfx::Point& origin_in_screen) {
 +  if (!anchor_view || !profile || !url.is_valid()) {
 +    return;
 +  }
 +  auto* panel = new GlancePanel();
-+  panel->ShowPanel(anchor_view, profile, url);
++  panel->ShowPanel(anchor_view, profile, url, origin_in_screen);
 +}
 +
 +GlancePanel::GlancePanel() = default;
@@ -402,7 +513,8 @@
 +
 +void GlancePanel::ShowPanel(views::View* anchor_view,
 +                            Profile* profile,
-+                            const GURL& url) {
++                            const GURL& url,
++                            const gfx::Point& origin_in_screen) {
 +  if (!anchor_view->GetWidget()) {
 +    delete this;
 +    return;
@@ -414,25 +526,49 @@
 +  web_contents_ = CreateWebContents(profile, url);
 +  Observe(web_contents_.get());
 +
-+  widget_ = std::make_unique<views::Widget>();
-+  views::Widget::InitParams params(
-+      views::Widget::InitParams::Ownership::CLIENT_OWNS_WIDGET,
-+      views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
 +  const gfx::Rect anchor_bounds = anchor_widget_->GetWindowBounds();
 +  const int width = std::max(640, anchor_bounds.width() * 7 / 10);
 +  const int height = std::max(480, anchor_bounds.height() * 4 / 5);
-+  params.bounds = gfx::Rect(
++  final_bounds_ = gfx::Rect(
 +      anchor_bounds.x() + (anchor_bounds.width() - width) / 2,
 +      anchor_bounds.y() + (anchor_bounds.height() - height) / 2, width,
 +      height);
++
++  // Arc start: small rect centered on the click point (clamped inside
++  // the anchor window), or top-center when no point was supplied.
++  gfx::Point origin = origin_in_screen;
++  if (origin.IsOrigin()) {
++    origin = gfx::Point(anchor_bounds.x() + anchor_bounds.width() / 2,
++                        anchor_bounds.y() + 140);
++  }
++  origin.set_x(std::clamp(origin.x(), anchor_bounds.x() + 90,
++                          anchor_bounds.right() - 90));
++  origin.set_y(std::clamp(origin.y(), anchor_bounds.y() + 60,
++                          anchor_bounds.bottom() - 60));
++  start_bounds_ = gfx::Rect(origin.x() - 90, origin.y() - 60, 180, 120);
++
++  // Dim the browser window behind the panel.
++  if (views::View* root = anchor_widget_->GetRootView()) {
++    backdrop_ = root->AddChildView(std::make_unique<BackdropView>(
++        base::BindRepeating(&GlancePanel::Close, base::Unretained(this))));
++    backdrop_->SetBoundsRect(root->GetLocalBounds());
++  }
++
++  widget_ = std::make_unique<views::Widget>();
++  views::Widget::InitParams params(
++      views::Widget::InitParams::Ownership::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::Type::TYPE_WINDOW_FRAMELESS);
++  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++  params.bounds = start_bounds_;
 +  params.name = "GlancePanel";
 +  params.rounded_corners = gfx::RoundedCornersF(20, 20, 20, 20);
 +  widget_->Init(std::move(params));
 +
 +  auto* contents_view =
-+      widget_->SetContentsView(std::make_unique<RoundedCardView>(20.f));
-+  contents_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+      views::BoxLayout::Orientation::kVertical, gfx::Insets(10), 8));
++      widget_->SetContentsView(std::make_unique<SquircleCardView>(20.f));
++  auto* layout = static_cast<views::BoxLayout*>(
++      contents_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
++          views::BoxLayout::Orientation::kVertical, gfx::Insets(10), 8)));
 +
 +  auto* header =
 +      contents_view->AddChildView(std::make_unique<views::View>());
@@ -442,7 +578,8 @@
 +      header->AddChildView(std::make_unique<views::Label>(u"Glance"));
 +  title_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
 +  auto* spacer = header->AddChildView(std::make_unique<views::View>());
-+  views::BoxLayout::SetFlexForView(spacer, 1);
++  static_cast<views::BoxLayout*>(header->GetLayoutManager())
++      ->SetFlexForView(spacer, 1);
 +  header->AddChildView(std::make_unique<views::MdTextButton>(
 +      base::BindRepeating(&GlancePanel::OnOpenInTabClicked,
 +                          base::Unretained(this)),
@@ -455,13 +592,58 @@
 +  auto web_view = std::make_unique<views::WebView>(profile);
 +  web_view->SetWebContents(web_contents_.get());
 +  views::View* web_view_ptr = contents_view->AddChildView(std::move(web_view));
-+  views::BoxLayout::SetFlexForView(web_view_ptr, 1);
++  layout->SetFlexForView(web_view_ptr, 1);
 +  web_view_ptr->SetPreferredSize({1024, 720});
++  // Clip the page surface to matching inner corners (Zen insets its
++  // browser container inside the glance card the same way).
++  web_view_ptr->SetPaintToLayer();
++  if (web_view_ptr->layer()) {
++    web_view_ptr->layer()->SetRoundedCornerRadius(
++        gfx::RoundedCornersF(14, 14, 14, 14));
++    web_view_ptr->layer()->SetMasksToBounds(true);
++  }
 +
 +  widget_->AddObserver(this);
 +  anchor_widget_->AddObserver(this);
 +  widget_->Show();
 +  widget_->Activate();
++
++  // Zen-style arc opening: grow from the click point to the final rect
++  // with a 30px mid-flight lift over 400ms (cubic ease-out).
++  animation_start_ = base::TimeTicks::Now();
++  animation_timer_.Start(
++      FROM_HERE, base::Milliseconds(16),
++      base::BindRepeating(&GlancePanel::OnAnimationTick,
++                          base::Unretained(this)));
++}
++
++void GlancePanel::OnAnimationTick() {
++  if (!widget_) {
++    animation_timer_.Stop();
++    return;
++  }
++  const double elapsed_ms =
++      (base::TimeTicks::Now() - animation_start_).InMillisecondsF();
++  const double t = std::min(1.0, elapsed_ms / kAnimationDurationMs);
++  const double ease = 1.0 - std::pow(1.0 - t, 3.0);
++  const int arc_lift =
++      static_cast<int>(std::sin(t * 3.14159265) * kArcLiftPx);
++  const int x = static_cast<int>(std::lround(
++      start_bounds_.x() + (final_bounds_.x() - start_bounds_.x()) * ease));
++  const int y = static_cast<int>(std::lround(
++      start_bounds_.y() + (final_bounds_.y() - start_bounds_.y()) * ease)) -
++                arc_lift;
++  const int w = static_cast<int>(std::lround(
++      start_bounds_.width() +
++      (final_bounds_.width() - start_bounds_.width()) * ease));
++  const int h = static_cast<int>(std::lround(
++      start_bounds_.height() +
++      (final_bounds_.height() - start_bounds_.height()) * ease));
++  widget_->SetBounds(gfx::Rect(x, y, w, h));
++  if (t >= 1.0) {
++    animation_timer_.Stop();
++    widget_->SetBounds(final_bounds_);
++  }
 +}
 +
 +void GlancePanel::OnCloseClicked(views::Button* sender) {
@@ -476,11 +658,26 @@
 +  Close();
 +}
 +
++void GlancePanel::RemoveBackdrop() {
++  if (!backdrop_ || anchor_destroying_ || !anchor_widget_) {
++    backdrop_ = nullptr;
++    return;
++  }
++  if (views::View* root = anchor_widget_->GetRootView()) {
++    if (backdrop_->parent() == root) {
++      auto removed = root->RemoveChildView(backdrop_);
++    }
++  }
++  backdrop_ = nullptr;
++}
++
 +void GlancePanel::Close() {
++  animation_timer_.Stop();
 +  Observe(nullptr);
 +  if (widget_) {
 +    widget_->RemoveObserver(this);
 +  }
++  RemoveBackdrop();
 +  if (anchor_widget_) {
 +    anchor_widget_->RemoveObserver(this);
 +    anchor_widget_ = nullptr;
@@ -491,7 +688,9 @@
 +
 +void GlancePanel::OnWidgetDestroying(views::Widget* widget) {
 +  if (widget == widget_.get()) {
++    animation_timer_.Stop();
 +    Observe(nullptr);
++    RemoveBackdrop();
 +    if (anchor_widget_) {
 +      anchor_widget_->RemoveObserver(this);
 +      anchor_widget_ = nullptr;
@@ -501,6 +700,7 @@
 +    widget_.release();
 +    delete this;
 +  } else if (widget == anchor_widget_) {
++    anchor_destroying_ = true;
 +    Close();
 +  }
 +}
@@ -509,6 +709,15 @@
 +                                            bool active) {
 +  if (widget == widget_.get() && !active) {
 +    Close();
++  }
++}
++
++void GlancePanel::OnWidgetBoundsChanged(views::Widget* widget,
++                                        const gfx::Rect& new_bounds) {
++  if (widget == anchor_widget_ && backdrop_ && anchor_widget_) {
++    if (views::View* root = anchor_widget_->GetRootView()) {
++      backdrop_->SetBoundsRect(root->GetLocalBounds());
++    }
 +  }
 +}
 +
@@ -592,7 +801,7 @@
 +#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_BOOSTS_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/boosts.cc
-@@ -0,0 +1,570 @@
+@@ -0,0 +1,620 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -600,6 +809,7 @@
 +#include "chrome/browser/ui/views/renderer_context_menu/boosts.h"
 +
 +#include <algorithm>
++#include <cmath>
 +#include <string>
 +#include <utility>
 +#include <vector>
@@ -624,6 +834,9 @@
 +#include "ui/gfx/canvas.h"
 +#include "ui/views/widget/widget.h"
 +#include "cc/paint/paint_flags.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
 +
 +namespace {
 +
@@ -631,21 +844,64 @@
 +// IDs are fine; our scripts are idempotent and guarded by window flags.
 +constexpr int kBoostsWorldId = 999;
 +
-+// Card surface matching Zen's Boosts editor / Arc's Boost UI: fully
-+// rounded rect filled with the theme bubble background.
-+class RoundedCardView : public views::View {
++// Builds a squircle (superellipse-cornered) rounded-rect path, matching
++// Zen's `corner-shape: round` cards more closely than circular corners.
++SkPath BuildSquirclePath(const gfx::Rect& rect, float radius) {
++  auto super_pow = [](float v) {
++    return std::copysign(std::pow(std::fabs(v), 0.5f), v);
++  };
++  struct Corner {
++    float cx;
++    float cy;
++    float start_deg;
++  };
++  const float x = static_cast<float>(rect.x());
++  const float y = static_cast<float>(rect.y());
++  const float right = x + rect.width();
++  const float bottom = y + rect.height();
++  const Corner corners[4] = {
++      {x + radius, y + radius, 180.f},
++      {right - radius, y + radius, 270.f},
++      {right - radius, bottom - radius, 0.f},
++      {x + radius, bottom - radius, 90.f},
++  };
++  SkPathBuilder builder;
++  bool first = true;
++  for (const Corner& corner : corners) {
++    for (int i = 0; i <= 12; ++i) {
++      const float theta =
++          (corner.start_deg + i * 7.5f) * 3.14159265f / 180.f;
++      const float px = corner.cx + radius * super_pow(std::cos(theta));
++      const float py = corner.cy + radius * super_pow(std::sin(theta));
++      if (first) {
++        builder.moveTo(px, py);
++        first = false;
++      } else {
++        builder.lineTo(px, py);
++      }
++    }
++  }
++  builder.close();
++  return builder.detach();
++}
++
++// Card surface matching Zen's Boosts editor / Arc's Boost UI: squircle
++// filled with the theme bubble background at ~92% opacity over a
++// translucent widget (mica-style tint; see ROADMAP notes).
++class SquircleCardView : public views::View {
 + public:
-+  explicit RoundedCardView(float radius) : radius_(radius) {}
++  explicit SquircleCardView(float radius) : radius_(radius) {}
 +
 + protected:
 +  void OnPaint(gfx::Canvas* canvas) override {
 +    cc::PaintFlags flags;
 +    flags.setAntiAlias(true);
 +    const ui::ColorProvider* color_provider = GetColorProvider();
-+    flags.setColor(color_provider
-+                        ? color_provider->GetColor(ui::kColorBubbleBackground)
-+                        : SK_ColorWHITE);
-+    canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), radius_, flags);
++    const SkColor base_color =
++        color_provider ? color_provider->GetColor(ui::kColorBubbleBackground)
++                       : SK_ColorWHITE;
++    flags.setColor(SkColorSetA(base_color, 235));
++    canvas->DrawPath(BuildSquirclePath(GetLocalBounds(), radius_), flags);
 +  }
 +
 + private:
@@ -945,12 +1201,14 @@
 +        height);
 +    params.name = "BoostsEditor";
 +    params.rounded_corners = gfx::RoundedCornersF(16, 16, 16, 16);
++    params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
 +    widget_->Init(std::move(params));
 +
 +    auto* contents_view =
-+        widget_->SetContentsView(std::make_unique<RoundedCardView>(16.f));
-+    contents_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+        views::BoxLayout::Orientation::kVertical, gfx::Insets(16), 12));
++        widget_->SetContentsView(std::make_unique<SquircleCardView>(16.f));
++    auto* contents_layout = static_cast<views::BoxLayout*>(
++        contents_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
++            views::BoxLayout::Orientation::kVertical, gfx::Insets(16), 12)));
 +    contents_view->AddChildView(std::make_unique<views::Label>(
 +        u"Boost CSS for " + base::UTF8ToUTF16(host_)));
 +    auto* text_field = contents_view->AddChildView(
@@ -961,16 +1219,17 @@
 +    text_field_->SetText(
 +        base::UTF8ToUTF16(GetBoostCss(profile_, host_)));
 +    text_field_->SetPreferredSize({608, 340});
-+    views::BoxLayout::SetFlexForView(text_field_, 1);
++    contents_layout->SetFlexForView(text_field_, 1);
 +    contents_view->AddChildView(std::make_unique<views::Label>(
 +        u"To delete page components, right-click the page and choose "
 +        u"'Zap element'."));
 +    auto* button_row =
 +        contents_view->AddChildView(std::make_unique<views::View>());
-+    button_row->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8));
++    auto* row_layout = static_cast<views::BoxLayout*>(
++        button_row->SetLayoutManager(std::make_unique<views::BoxLayout>(
++            views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8)));
 +    auto* spacer = button_row->AddChildView(std::make_unique<views::View>());
-+    views::BoxLayout::SetFlexForView(spacer, 1);
++    row_layout->SetFlexForView(spacer, 1);
 +    button_row->AddChildView(std::make_unique<views::MdTextButton>(
 +        base::BindRepeating(&BoostsEditor::OnCancelClicked,
 +                            base::Unretained(this)),
