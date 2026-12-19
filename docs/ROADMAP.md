@@ -18,7 +18,12 @@ Zen is Firefox/XUL, this is Chromium/C++ — so they are reimplemented:
 - [ ] Vertical tabs + tab groups/workspaces (side panel, C++)
 - [ ] Compact mode (auto-hide side tab strip)
 - [ ] Split view (two web contents in one window)
-- [ ] Folders, essentials/pinned tabs, glance/quick-info popovers
+- [ ] Folders, essentials/pinned tabs, quick-info popovers
+- [x] Glance peek preview: `patches/helium/ui/add-glance.patch` adds
+      "Open in Glance" to the link context menu and a floating
+      WebContents panel (closes on click-outside / window close).
+      Patch verified against Chromium 159 sources; not yet compiled
+      (needs CI) and Esc-to-close is still TODO.
 
 ## Notes
 - Helium code is GPL-3.0 (with BSD-3 ungoogled imports); Aqura inherits

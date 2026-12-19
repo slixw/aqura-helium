@@ -1,0 +1,247 @@
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -319,6 +319,7 @@
+ #define IDC_CONTENT_CONTEXT_COPYLINKTEXT 50107
+ #define IDC_CONTENT_CONTEXT_OPENLINKINPROFILE 50108
+ #define IDC_CONTENT_CONTEXT_OPENLINKBOOKMARKAPP 50109
++#define IDC_CONTENT_CONTEXT_OPENLINKGLANCE 50110
+ #define IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW 50111
+ #define IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST 50112
+ #define IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED 50113
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -2099,6 +2099,15 @@
+     }
+ #endif
+ 
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++    if (show_open_in_new_tab && IsNormalBrowser()) {
++      // Aqura: Glance peek preview. Command handled in
++      // RenderViewContextMenuViews::ExecuteCommand (Views/Aura only).
++      menu_model_.AddItem(IDC_CONTENT_CONTEXT_OPENLINKGLANCE,
++                          u"Open in Glance");
++    }
++#endif
++
+     if (params_.link_url.is_valid()) {
+       AppendProtocolHandlerSubMenu();
+     }
+--- a/chrome/browser/ui/views/renderer_context_menu/render_view_context_menu_views.cc
++++ b/chrome/browser/ui/views/renderer_context_menu/render_view_context_menu_views.cc
+@@ -16,6 +16,7 @@
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/renderer_context_menu/glance_panel.h"
+ #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/common/pref_names.h"
+@@ -333,6 +334,16 @@
+       break;
+     }
+ 
++    case IDC_CONTENT_CONTEXT_OPENLINKGLANCE: {
++      BrowserWindowInterface* browser = GetBrowser();
++      views::View* anchor_view =
++          browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
++      if (anchor_view && GetProfile()) {
++        GlancePanel::Show(anchor_view, GetProfile(), params_.link_url);
++      }
++      break;
++    }
++
+     default:
+       RenderViewContextMenu::ExecuteCommand(command_id, event_flags);
+       break;
+--- a/chrome/browser/ui/views/renderer_context_menu/BUILD.gn
++++ b/chrome/browser/ui/views/renderer_context_menu/BUILD.gn
+@@ -18,7 +18,11 @@
+ }
+ 
+ source_set("impl") {
+-  sources = [ "render_view_context_menu_views.cc" ]
++  sources = [
++    "glance_panel.cc",
++    "glance_panel.h",
++    "render_view_context_menu_views.cc",
++  ]
+ 
+   deps = [
+     ":renderer_context_menu",
+--- /dev/null
++++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.h
+@@ -0,0 +1,55 @@
++// Copyright 2026 The Aqura Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_GLANCE_PANEL_H_
++#define CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_GLANCE_PANEL_H_
++
++#include <memory>
++
++#include "base/memory/raw_ptr.h"
++#include "ui/views/widget/widget_observer.h"
++#include "url/gurl.h"
++
++class Profile;
++
++namespace content {
++class WebContents;
++}
++
++namespace views {
++class View;
++class Widget;
++}  // namespace views
++
++// GlancePanel is Aqura's peek preview, modeled on Zen Browser's Glance:
++// a floating panel hosting its own WebContents, shown over the browser
++// window without creating a tab. It closes itself when deactivated
++// (click outside) or when the browser window it is anchored to closes.
++class GlancePanel : public views::WidgetObserver {
++ public:
++  static void Show(views::View* anchor_view,
++                   Profile* profile,
++                   const GURL& url);
++
++  GlancePanel(const GlancePanel&) = delete;
++  GlancePanel& operator=(const GlancePanel&) = delete;
++  ~GlancePanel() override;
++
++ private:
++  GlancePanel();
++  void ShowPanel(views::View* anchor_view,
++                 Profile* profile,
++                 const GURL& url);
++  void Close();
++
++  // views::WidgetObserver:
++  void OnWidgetDestroying(views::Widget* widget) override;
++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
++
++  std::unique_ptr<views::Widget> widget_;
++  std::unique_ptr<content::WebContents> web_contents_;
++  raw_ptr<views::Widget> anchor_widget_ = nullptr;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_GLANCE_PANEL_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.cc
+@@ -0,0 +1,116 @@
++// Copyright 2026 The Aqura Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/renderer_context_menu/glance_panel.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/site_instance.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/views/controls/webview/webview.h"
++#include "ui/views/view.h"
++#include "ui/views/widget/widget.h"
++
++namespace {
++
++std::unique_ptr<content::WebContents> CreateWebContents(Profile* profile,
++                                                        const GURL& url) {
++  scoped_refptr<content::SiteInstance> site_instance =
++      content::SiteInstance::CreateForURL(profile, url);
++  std::unique_ptr<content::WebContents> web_contents =
++      content::WebContents::Create(content::WebContents::CreateParams(
++          profile, site_instance));
++  web_contents->GetController().LoadURLWithParams(
++      content::NavigationController::LoadURLParams(url));
++  web_contents->Resize({1024, 720});
++  return web_contents;
++}
++
++}  // namespace
++
++// static
++void GlancePanel::Show(views::View* anchor_view,
++                       Profile* profile,
++                       const GURL& url) {
++  if (!anchor_view || !profile || !url.is_valid()) {
++    return;
++  }
++  auto* panel = new GlancePanel();
++  panel->ShowPanel(anchor_view, profile, url);
++}
++
++GlancePanel::GlancePanel() = default;
++GlancePanel::~GlancePanel() = default;
++
++void GlancePanel::ShowPanel(views::View* anchor_view,
++                            Profile* profile,
++                            const GURL& url) {
++  if (!anchor_view->GetWidget()) {
++    delete this;
++    return;
++  }
++  anchor_widget_ = anchor_view->GetWidget();
++  web_contents_ = CreateWebContents(profile, url);
++
++  widget_ = std::make_unique<views::Widget>();
++  views::Widget::InitParams params(
++      views::Widget::InitParams::Ownership::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
++  const gfx::Rect anchor_bounds = anchor_widget_->GetWindowBounds();
++  const int width = std::max(640, anchor_bounds.width() * 7 / 10);
++  const int height = std::max(480, anchor_bounds.height() * 4 / 5);
++  params.bounds = gfx::Rect(
++      anchor_bounds.x() + (anchor_bounds.width() - width) / 2,
++      anchor_bounds.y() + (anchor_bounds.height() - height) / 2, width,
++      height);
++  params.name = "GlancePanel";
++  widget_->Init(std::move(params));
++
++  auto web_view = std::make_unique<views::WebView>(profile);
++  web_view->SetWebContents(web_contents_.get());
++  widget_->SetContentsView(std::move(web_view));
++
++  widget_->AddObserver(this);
++  anchor_widget_->AddObserver(this);
++  widget_->Show();
++  widget_->Activate();
++}
++
++void GlancePanel::Close() {
++  if (widget_) {
++    widget_->RemoveObserver(this);
++  }
++  if (anchor_widget_) {
++    anchor_widget_->RemoveObserver(this);
++    anchor_widget_ = nullptr;
++  }
++  widget_.reset();
++  delete this;
++}
++
++void GlancePanel::OnWidgetDestroying(views::Widget* widget) {
++  if (widget == widget_.get()) {
++    if (anchor_widget_) {
++      anchor_widget_->RemoveObserver(this);
++      anchor_widget_ = nullptr;
++    }
++    // The widget is already being destroyed; release ownership instead of
++    // resetting the unique_ptr from inside its own destruction.
++    widget_.release();
++    delete this;
++  } else if (widget == anchor_widget_) {
++    Close();
++  }
++}
++
++void GlancePanel::OnWidgetActivationChanged(views::Widget* widget,
++                                            bool active) {
++  if (widget == widget_.get() && !active) {
++    Close();
++  }
++}
