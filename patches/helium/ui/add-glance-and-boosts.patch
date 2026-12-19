@@ -588,6 +588,22 @@
      "graphics/dark_mode_filter.cc",
      "graphics/dark_mode_filter.h",
      "graphics/dark_mode_image_cache.h",
+--- a/third_party/blink/public/common/web_preferences/web_preferences.h
++++ b/third_party/blink/public/common/web_preferences/web_preferences.h
+@@ -328,6 +328,13 @@
+   // color scheme.
+   bool force_dark_mode_enabled = false;
+ 
++  // Aqura Boosts magic color (per-host paint filter params).
++  float aqura_boost_hue_deg = 0;
++  float aqura_boost_saturation = 1;
++  float aqura_boost_brightness = 1;
++  float aqura_boost_contrast = 1;
++  bool aqura_boost_invert = false;
++
+   // Default (used if the page or UA doesn't override these) values for page
+   // scale limits. These are set directly on the WebView so there's no analogue
+   // in WebSettings.
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/aqura_theme.h
 @@ -0,0 +1,81 @@
