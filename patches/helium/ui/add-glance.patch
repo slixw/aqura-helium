@@ -8,14 +8,38 @@
  #define IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW 50111
  #define IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST 50112
  #define IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED 50113
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -309,6 +309,9 @@
+     <message name="IDS_SETTINGS_COLOR_SCHEME_MODE" desc="Text of the label for selecting a color scheme mode for the browser.">
+       Mode
+     </message>
++    <message name="IDS_SETTINGS_GLANCE_ENABLED" desc="Label for the checkbox which enables or disables the Aqura Glance peek preview for links.">
++      Enable Glance peek previews for links
++    </message>
+     <message name="IDS_SETTINGS_SHOW_HOME_BUTTON" desc="Label for the checkbox which enables or disables showing the home button in the toolbar.">
+       Show home button
+     </message>
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -305,6 +305,8 @@
+       settings_api::PrefType::kBoolean;
+ #endif
+   (*s_allowlist)[::prefs::kShowHomeButton] = settings_api::PrefType::kBoolean;
++  (*s_allowlist)[::prefs::kAquraGlanceEnabled] =
++      settings_api::PrefType::kBoolean;
+   (*s_allowlist)[contextual_search::kDriveConsentState] =
+       settings_api::PrefType::kNumber;
+   (*s_allowlist)[::prefs::kShowForwardButton] =
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
-@@ -2099,6 +2099,15 @@
+@@ -2099,6 +2099,16 @@
      }
  #endif
  
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-+    if (show_open_in_new_tab && IsNormalBrowser()) {
++    if (show_open_in_new_tab && IsNormalBrowser() &&
++        GetProfile()->GetPrefs()->GetBoolean(prefs::kAquraGlanceEnabled)) {
 +      // Aqura: Glance peek preview. Command handled in
 +      // RenderViewContextMenuViews::ExecuteCommand (Views/Aura only).
 +      menu_model_.AddItem(IDC_CONTENT_CONTEXT_OPENLINKGLANCE,
@@ -26,6 +50,62 @@
      if (params_.link_url.is_valid()) {
        AppendProtocolHandlerSubMenu();
      }
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -122,6 +122,7 @@
+   registry->RegisterIntegerPref(prefs::kSessionRestoreInfoBarTimesShown, 0);
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ 
++  registry->RegisterBooleanPref(prefs::kAquraGlanceEnabled, true);
+   registry->RegisterBooleanPref(prefs::kHomePageIsNewTabPage, true,
+                                 pref_registration_flags);
+   registry->RegisterBooleanPref(prefs::kShowHomeButton, false,
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -61,7 +61,12 @@
+ #include "components/constrained_window/constrained_window_views.h"
+ #include "components/no_state_prefetch/browser/no_state_prefetch_manager.h"
+ #include "components/policy/core/common/policy_pref_names.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/renderer_context_menu/glance_panel.h"
++#include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
++#include "ui/events/event_constants.h"
++#include "ui/events/event_utils.h"
+ #include "components/split_tabs/split_tab_id.h"
+ #include "components/split_tabs/split_tab_visual_data.h"
+ #include "components/tab_groups/tab_group_id.h"
+@@ -488,6 +493,30 @@
+ // Fix disposition and other parameter values depending on prevailing
+ // conditions.
+ void NormalizeDisposition(NavigateParams* params) {
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++  // Aqura: Shift+click on a link normally opens a new window. When Glance
++  // is enabled, divert Shift+click link navigations to the Glance peek
++  // panel instead. Shift+click arrives here as kNewWindow with the source
++  // tab and a user gesture; programmatic window.open() uses kNewPopup and
++  // is unaffected. The current modifier state is polled at navigation
++  // time, so this depends on the user still holding Shift on mouse-up.
++  if (params->disposition == ui::mojom::WindowOpenDisposition::kNewWindow &&
++      params->source_contents && params->user_gesture && params->browser &&
++      params->browser->GetProfile()->GetPrefs()->GetBoolean(
++          prefs::kAquraGlanceEnabled) &&
++      (ui::GetModifiersFromKeyState() & ui::EF_SHIFT_DOWN) != 0) {
++    views::View* anchor_view =
++        BrowserView::GetBrowserViewForBrowser(params->browser);
++    if (anchor_view) {
++      GlancePanel::Show(anchor_view, params->browser->GetProfile(),
++                        params->url);
++      params->disposition =
++          ui::mojom::WindowOpenDisposition::kIgnoreAction;
++      return;
++    }
++  }
++#endif
++
+   // Calculate the `ui::mojom::WindowOpenDisposition` if necessary.
+   if (params->browser && params->browser->GetTabStripModel()->empty() &&
+       (params->disposition ==
 --- a/chrome/browser/ui/views/renderer_context_menu/render_view_context_menu_views.cc
 +++ b/chrome/browser/ui/views/renderer_context_menu/render_view_context_menu_views.cc
 @@ -16,6 +16,7 @@
@@ -36,7 +116,7 @@
  #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
  #include "chrome/common/chrome_switches.h"
  #include "chrome/common/pref_names.h"
-@@ -333,6 +334,16 @@
+@@ -333,6 +334,17 @@
        break;
      }
  
@@ -44,7 +124,8 @@
 +      BrowserWindowInterface* browser = GetBrowser();
 +      views::View* anchor_view =
 +          browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
-+      if (anchor_view && GetProfile()) {
++      if (anchor_view && GetProfile() &&
++          GetProfile()->GetPrefs()->GetBoolean(prefs::kAquraGlanceEnabled)) {
 +        GlancePanel::Show(anchor_view, GetProfile(), params_.link_url);
 +      }
 +      break;
@@ -68,6 +149,40 @@
  
    deps = [
      ":renderer_context_menu",
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -578,6 +578,7 @@
+       {"lightMode", IDS_NTP_CUSTOMIZE_CHROME_COLOR_SCHEME_MODE_LIGHT_LABEL},
+       {"darkMode", IDS_NTP_CUSTOMIZE_CHROME_COLOR_SCHEME_MODE_DARK_LABEL},
+       {"systemMode", IDS_NTP_CUSTOMIZE_CHROME_COLOR_SCHEME_MODE_SYSTEM_LABEL},
++      {"glanceEnabled", IDS_SETTINGS_GLANCE_ENABLED},
+       {"showHomeButton", IDS_SETTINGS_SHOW_HOME_BUTTON},
+       {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
+       {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+@@ -87,6 +87,9 @@
+         pref-key="browser.show_home_button" label="$i18n{showHomeButton}"
+         sub-label="${this.getShowHomeSubLabel_()}">
+     </settings-toggle-button>
++    <settings-toggle-button elide-label
++        pref-key="aqura.glance.enabled" label="$i18n{glanceEnabled}">
++    </settings-toggle-button>
+     ${this.showHomeButtonPref_?.value ? html`
+       <div id="home-button-options" class="list-frame"
+           ?hidden="${!this.pageVisibility_.homeButton}">
+--- a/chrome/common/pref_names.h
++++ b/chrome/common/pref_names.h
+@@ -496,6 +496,9 @@
+ // visible on the toolbar.
+ inline constexpr char kShowHomeButton[] = "browser.show_home_button";
+ 
++// Aqura: enables the Glance peek preview (link context menu + Shift+click).
++inline constexpr char kAquraGlanceEnabled[] = "aqura.glance.enabled";
++
+ // A boolean pref set to true if the Forward button should be visible on the
+ // toolbar.
+ inline constexpr char kShowForwardButton[] = "browser.show_forward_button";
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.h
 @@ -0,0 +1,55 @@

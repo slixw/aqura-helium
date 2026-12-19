@@ -24,6 +24,10 @@ Zen is Firefox/XUL, this is Chromium/C++ — so they are reimplemented:
       WebContents panel (closes on click-outside / window close).
       Patch verified against Chromium 159 sources; not yet compiled
       (needs CI) and Esc-to-close is still TODO.
+- [x] Glance settings toggle (`aqura.glance.enabled`, Appearance page,
+      default on; hides the menu item and disables Shift+click) and
+      Shift+click a link to peek in Glance instead of a new window
+      (Linux/Windows; diverted in NormalizeDisposition).
 
 ## Notes
 - Helium code is GPL-3.0 (with BSD-3 ungoogled imports); Aqura inherits
