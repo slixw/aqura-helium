@@ -10,6 +10,13 @@
     </a>
 </div>
 
+> **Aqura fork:** This checkout is **Aqura**, based on Helium (Chromium).
+> Goal: keep Helium's privacy/performance base and reimplement Zen
+> Browser's signature features natively for Chromium (workspaces,
+> vertical tabs, compact mode, split view, folders) over time.
+> See `docs/ROADMAP.md`. The earlier Firefox-based Aqura lives in the
+> `zen-optimized` checkout / `slixw/aqura` history and is unchanged.
+
 ## Downloads
 > [!NOTE]
 > Helium is in beta, so unexpected issues may occur.

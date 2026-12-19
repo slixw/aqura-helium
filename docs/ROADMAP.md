@@ -1,0 +1,27 @@
+# Aqura (Chromium/Helium base) roadmap
+
+Base: Helium (`imputnet/helium`, Chromium 159.0.8154.112 at fork time),
+461 patches, ungoogled-chromium style build (download Chromium source,
+prune, patch, GN/ninja). Zen features cannot be ported as patches —
+Zen is Firefox/XUL, this is Chromium/C++ — so they are reimplemented:
+
+## Phase 1: Aqura = Helium, rebranded (this branch)
+- [x] Clone Helium, branch `aqura`, upstream remote
+- [x] Aqura app icon (`resources/branding/app_icon/`)
+- [ ] Name substitution: fork `utils/name_substitution*.py` mapping
+      Chrome/Chromium -> Aqura (keep exceptions like Chrome Web Store)
+- [ ] Version/branding strings in patches (`patches/helium/`),
+      `version.txt` policy, Linux packaging via `imputnet/helium-linux`
+- [ ] CI build (Chromium builds need large/fast runners + sccache)
+
+## Phase 2: Zen-like features, native Chromium implementations
+- [ ] Vertical tabs + tab groups/workspaces (side panel, C++)
+- [ ] Compact mode (auto-hide side tab strip)
+- [ ] Split view (two web contents in one window)
+- [ ] Folders, essentials/pinned tabs, glance/quick-info popovers
+
+## Notes
+- Helium code is GPL-3.0 (with BSD-3 ungoogled imports); Aqura inherits
+  those licenses for this codebase. Do not copy Zen (MPL) code into it.
+- Local builds are impractical on the current 8 GB/4-core machine;
+  Chromium builds belong in CI.
