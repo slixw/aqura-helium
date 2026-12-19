@@ -42,7 +42,7 @@ jobs:
             libxshmfence-dev libxslt1-dev libxss-dev libxt-dev libxtst-dev mesa-common-dev \
             pkg-config python3-jinja2 python3-setuptools python3-xcbgen python-is-python3 \
             qtbase5-dev uuid-dev valgrind wdiff x11-apps xcb-proto xfonts-base xvfb xz-utils \
-            yasm zstd git python3-pillow python3-requests rsync
+            yasm zstd git python3-pillow python3-requests rsync ninja-build
 
       - name: Fetch Chromium sources
         run: |
@@ -96,9 +96,9 @@ jobs:
         run: |
           set -eux
           cd build/src
-          # Plain ninja: autoninja/siso needs a REAPI .sisoenv config
-          # (gclient sync) which the tarball checkout does not have.
-          ./buildtools/linux64/ninja -C out/Default chrome
+          # System ninja: tarball checkout has gn (overlay) but no ninja
+          # binary, and autoninja/siso needs a REAPI .sisoenv config.
+          ninja -C out/Default chrome
 
       - name: Upload chrome binary
         if: success()
