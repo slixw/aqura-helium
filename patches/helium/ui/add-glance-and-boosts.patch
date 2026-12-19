@@ -15,10 +15,43 @@
  #define IDC_CONTENT_CONTEXT_COPYIMAGELOCATION 50121
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -309,6 +309,9 @@
+@@ -309,6 +309,42 @@
      <message name="IDS_SETTINGS_COLOR_SCHEME_MODE" desc="Text of the label for selecting a color scheme mode for the browser.">
        Mode
      </message>
++    <message name="IDS_SETTINGS_AQURA_THEME_MODE" desc="Label for the Aqura Glance and Boosts card theme mode selector.">
++      Aqura cards theme
++    </message>
++    <message name="IDS_SETTINGS_AQURA_THEME_SYSTEM" desc="Label for following the browser light/dark theme for Aqura cards.">
++      System
++    </message>
++    <message name="IDS_SETTINGS_AQURA_THEME_LIGHT" desc="Label for forcing light Aqura cards.">
++      Light
++    </message>
++    <message name="IDS_SETTINGS_AQURA_THEME_DARK" desc="Label for forcing dark Aqura cards.">
++      Dark
++    </message>
++    <message name="IDS_SETTINGS_AQURA_THEME_ACCENT" desc="Label for the Aqura card accent color selector.">
++      Accent color
++    </message>
++    <message name="IDS_SETTINGS_AQURA_ACCENT_BLUE" desc="Label for the blue accent color.">
++      Blue
++    </message>
++    <message name="IDS_SETTINGS_AQURA_ACCENT_VIOLET" desc="Label for the violet accent color.">
++      Violet
++    </message>
++    <message name="IDS_SETTINGS_AQURA_ACCENT_PINK" desc="Label for the pink accent color.">
++      Pink
++    </message>
++    <message name="IDS_SETTINGS_AQURA_ACCENT_ORANGE" desc="Label for the orange accent color.">
++      Orange
++    </message>
++    <message name="IDS_SETTINGS_AQURA_ACCENT_GREEN" desc="Label for the green accent color.">
++      Green
++    </message>
++    <message name="IDS_SETTINGS_AQURA_ACCENT_NONE" desc="Label for no accent color.">
++      None
++    </message>
 +    <message name="IDS_SETTINGS_GLANCE_ENABLED" desc="Label for the checkbox which enables or disables the Aqura Glance peek preview for links.">
 +      Enable Glance peek previews for links
 +    </message>
@@ -46,12 +79,16 @@
  #if !BUILDFLAG(IS_ANDROID)
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-@@ -305,6 +305,8 @@
+@@ -305,6 +305,12 @@
        settings_api::PrefType::kBoolean;
  #endif
    (*s_allowlist)[::prefs::kShowHomeButton] = settings_api::PrefType::kBoolean;
 +  (*s_allowlist)[::prefs::kAquraGlanceEnabled] =
 +      settings_api::PrefType::kBoolean;
++  (*s_allowlist)[::prefs::kAquraThemeMode] =
++      settings_api::PrefType::kString;
++  (*s_allowlist)[::prefs::kAquraThemeAccent] =
++      settings_api::PrefType::kString;
    (*s_allowlist)[contextual_search::kDriveConsentState] =
        settings_api::PrefType::kNumber;
    (*s_allowlist)[::prefs::kShowForwardButton] =
@@ -88,12 +125,14 @@
  
 --- a/chrome/browser/ui/browser_ui_prefs.cc
 +++ b/chrome/browser/ui/browser_ui_prefs.cc
-@@ -122,6 +122,8 @@
+@@ -122,6 +122,10 @@
    registry->RegisterIntegerPref(prefs::kSessionRestoreInfoBarTimesShown, 0);
  #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
  
 +  registry->RegisterBooleanPref(prefs::kAquraGlanceEnabled, true);
 +  registry->RegisterDictionaryPref(prefs::kAquraBoosts);
++  registry->RegisterStringPref(prefs::kAquraThemeMode, "system");
++  registry->RegisterStringPref(prefs::kAquraThemeAccent, "#2563eb");
    registry->RegisterBooleanPref(prefs::kHomePageIsNewTabPage, true,
                                  pref_registration_flags);
    registry->RegisterBooleanPref(prefs::kShowHomeButton, false,
@@ -201,12 +240,13 @@
        break;
 --- a/chrome/browser/ui/views/renderer_context_menu/BUILD.gn
 +++ b/chrome/browser/ui/views/renderer_context_menu/BUILD.gn
-@@ -18,7 +18,13 @@
+@@ -18,7 +18,14 @@
  }
  
  source_set("impl") {
 -  sources = [ "render_view_context_menu_views.cc" ]
 +  sources = [
++    "aqura_theme.h",
 +    "boosts.cc",
 +    "boosts.h",
 +    "glance_panel.cc",
@@ -218,29 +258,79 @@
      ":renderer_context_menu",
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -578,6 +578,7 @@
+@@ -578,6 +578,18 @@
        {"lightMode", IDS_NTP_CUSTOMIZE_CHROME_COLOR_SCHEME_MODE_LIGHT_LABEL},
        {"darkMode", IDS_NTP_CUSTOMIZE_CHROME_COLOR_SCHEME_MODE_DARK_LABEL},
        {"systemMode", IDS_NTP_CUSTOMIZE_CHROME_COLOR_SCHEME_MODE_SYSTEM_LABEL},
 +      {"glanceEnabled", IDS_SETTINGS_GLANCE_ENABLED},
++      {"aquraThemeMode", IDS_SETTINGS_AQURA_THEME_MODE},
++      {"aquraThemeSystem", IDS_SETTINGS_AQURA_THEME_SYSTEM},
++      {"aquraThemeLight", IDS_SETTINGS_AQURA_THEME_LIGHT},
++      {"aquraThemeDark", IDS_SETTINGS_AQURA_THEME_DARK},
++      {"aquraThemeAccent", IDS_SETTINGS_AQURA_THEME_ACCENT},
++      {"aquraAccentBlue", IDS_SETTINGS_AQURA_ACCENT_BLUE},
++      {"aquraAccentViolet", IDS_SETTINGS_AQURA_ACCENT_VIOLET},
++      {"aquraAccentPink", IDS_SETTINGS_AQURA_ACCENT_PINK},
++      {"aquraAccentOrange", IDS_SETTINGS_AQURA_ACCENT_ORANGE},
++      {"aquraAccentGreen", IDS_SETTINGS_AQURA_ACCENT_GREEN},
++      {"aquraAccentNone", IDS_SETTINGS_AQURA_ACCENT_NONE},
        {"showHomeButton", IDS_SETTINGS_SHOW_HOME_BUTTON},
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
-@@ -87,6 +87,9 @@
+@@ -87,6 +87,48 @@
          pref-key="browser.show_home_button" label="$i18n{showHomeButton}"
          sub-label="${this.getShowHomeSubLabel_()}">
      </settings-toggle-button>
 +    <settings-toggle-button elide-label
 +        pref-key="aqura.glance.enabled" label="$i18n{glanceEnabled}">
 +    </settings-toggle-button>
++    <div class="list-frame">
++      <div class="list-item">
++        <span style="flex:1">$i18n{aquraThemeMode}</span>
++        <settings-radio-group pref-key="aqura.theme.mode">
++          <controlled-radio-button name="system"
++              label="$i18n{aquraThemeSystem}" no-extension-indicator>
++          </controlled-radio-button>
++          <controlled-radio-button name="light"
++              label="$i18n{aquraThemeLight}" no-extension-indicator>
++          </controlled-radio-button>
++          <controlled-radio-button name="dark"
++              label="$i18n{aquraThemeDark}" no-extension-indicator>
++          </controlled-radio-button>
++        </settings-radio-group>
++      </div>
++      <div class="list-item">
++        <span style="flex:1">$i18n{aquraThemeAccent}</span>
++        <settings-radio-group pref-key="aqura.theme.accent">
++          <controlled-radio-button name="#2563eb"
++              label="$i18n{aquraAccentBlue}" no-extension-indicator>
++          </controlled-radio-button>
++          <controlled-radio-button name="#7c3aed"
++              label="$i18n{aquraAccentViolet}" no-extension-indicator>
++          </controlled-radio-button>
++          <controlled-radio-button name="#db2777"
++              label="$i18n{aquraAccentPink}" no-extension-indicator>
++          </controlled-radio-button>
++          <controlled-radio-button name="#ea580c"
++              label="$i18n{aquraAccentOrange}" no-extension-indicator>
++          </controlled-radio-button>
++          <controlled-radio-button name="#059669"
++              label="$i18n{aquraAccentGreen}" no-extension-indicator>
++          </controlled-radio-button>
++          <controlled-radio-button name="none"
++              label="$i18n{aquraAccentNone}" no-extension-indicator>
++          </controlled-radio-button>
++        </settings-radio-group>
++      </div>
++    </div>
      ${this.showHomeButtonPref_?.value ? html`
        <div id="home-button-options" class="list-frame"
            ?hidden="${!this.pageVisibility_.homeButton}">
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
-@@ -496,6 +496,13 @@
+@@ -496,6 +496,19 @@
  // visible on the toolbar.
  inline constexpr char kShowHomeButton[] = "browser.show_home_button";
  
@@ -251,12 +341,102 @@
 +// zap: [selectors]}. See Zen Browser Boosts / Arc Boosts.
 +inline constexpr char kAquraBoosts[] = "aqura.boosts";
 +
++// Aqura: Glance/Boosts card theme mode ("system" | "light" | "dark").
++inline constexpr char kAquraThemeMode[] = "aqura.theme.mode";
++
++// Aqura: Glance/Boosts accent color as "#rrggbb", or "none".
++inline constexpr char kAquraThemeAccent[] = "aqura.theme.accent";
++
  // A boolean pref set to true if the Forward button should be visible on the
  // toolbar.
  inline constexpr char kShowForwardButton[] = "browser.show_forward_button";
 --- /dev/null
++++ b/chrome/browser/ui/views/renderer_context_menu/aqura_theme.h
+@@ -0,0 +1,81 @@
++// Copyright 2026 The Aqura Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_AQURA_THEME_H_
++#define CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_AQURA_THEME_H_
++
++#include <string>
++
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/native_theme/native_theme.h"
++
++namespace aqura_theme {
++
++// Resolved card background (RGB, alpha handled by caller) for Aqura
++// surfaces. Colors are Zen's Boosts design tokens (zen-boosts.css):
++// primary background is light-dark(#fcfcfe, #171717), drawn at mica-like
++// opacity by callers. "system" mode defers to the caller's fallback
++// (the theme bubble background), so cards follow the browser theme.
++inline SkColor CardBackground(Profile* profile, SkColor system_fallback) {
++  if (!profile) {
++    return system_fallback;
++  }
++  const std::string mode =
++      profile->GetPrefs()->GetString(prefs::kAquraThemeMode);
++  if (mode == "system") {
++    return system_fallback;
++  }
++  bool dark = false;
++  if (mode == "dark") {
++    dark = true;
++  } else if (mode != "light") {
++    ui::NativeTheme* theme = ui::NativeTheme::GetInstanceForNativeUi();
++    dark = theme && theme->preferred_color_scheme() ==
++                       ui::NativeTheme::PreferredColorScheme::kDark;
++  }
++  return dark ? SkColorSetRGB(0x17, 0x17, 0x17)
++              : SkColorSetRGB(0xfc, 0xfc, 0xfe);
++}
++
++// Parses "#rrggbb"; returns transparent for "none" or invalid input.
++inline SkColor ParseHexColor(const std::string& text) {
++  if (text.size() != 7 || text[0] != '#') {
++    return SK_ColorTRANSPARENT;
++  }
++  auto hex_val = [](char c) -> int {
++    if (c >= '0' && c <= '9') {
++      return c - '0';
++    }
++    if (c >= 'a' && c <= 'f') {
++      return c - 'a' + 10;
++    }
++    if (c >= 'A' && c <= 'F') {
++      return c - 'A' + 10;
++    }
++    return -1;
++  };
++  const int r = hex_val(text[1]) * 16 + hex_val(text[2]);
++  const int g = hex_val(text[3]) * 16 + hex_val(text[4]);
++  const int b = hex_val(text[5]) * 16 + hex_val(text[6]);
++  if (r < 0 || g < 0 || b < 0) {
++    return SK_ColorTRANSPARENT;
++  }
++  return SkColorSetRGB(static_cast<uint8_t>(r), static_cast<uint8_t>(g),
++                       static_cast<uint8_t>(b));
++}
++
++inline SkColor AccentColor(Profile* profile) {
++  if (!profile) {
++    return SK_ColorTRANSPARENT;
++  }
++  return ParseHexColor(
++      profile->GetPrefs()->GetString(prefs::kAquraThemeAccent));
++}
++
++}  // namespace aqura_theme
++
++#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_AQURA_THEME_H_
+--- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,98 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -267,6 +447,7 @@
 +#include <memory>
 +
 +#include "base/memory/raw_ptr.h"
++#include "components/prefs/pref_change_registrar.h"
 +#include "base/timer/timer.h"
 +#include "content/public/browser/web_contents_observer.h"
 +#include "ui/gfx/geometry/point.h"
@@ -319,6 +500,7 @@
 +  void Close();
 +  void FinalClose();
 +  void RemoveBackdrop();
++  void OnThemePrefChanged(const std::string& pref_name);
 +  void OnCloseClicked(views::Button* sender);
 +  void OnOpenInTabClicked(views::Button* sender);
 +  void OnAnimationTick();
@@ -340,6 +522,8 @@
 +  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
 +  raw_ptr<views::Label> title_label_ = nullptr;
 +  raw_ptr<views::View> backdrop_ = nullptr;
++  raw_ptr<views::View> card_view_ = nullptr;
++  base::PrefChangeRegistrar pref_registrar_;
 +  bool anchor_destroying_ = false;
 +  bool closing_ = false;
 +
@@ -353,12 +537,13 @@
 +#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_GLANCE_PANEL_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.cc
-@@ -0,0 +1,443 @@
+@@ -0,0 +1,474 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/ui/views/renderer_context_menu/glance_panel.h"
++#include "chrome/browser/ui/views/renderer_context_menu/aqura_theme.h"
 +
 +#include <algorithm>
 +#include <cmath>
@@ -437,7 +622,8 @@
 +// is not available to plain Aura widgets; see ROADMAP notes).
 +class SquircleCardView : public views::View {
 + public:
-+  explicit SquircleCardView(float radius) : radius_(radius) {}
++  SquircleCardView(Profile* profile, float radius)
++      : profile_(profile), radius_(radius) {}
 +
 + protected:
 +  void OnPaint(gfx::Canvas* canvas) override {
@@ -459,14 +645,30 @@
 +                       flags);
 +    }
 +    const ui::ColorProvider* color_provider = GetColorProvider();
-+    const SkColor base_color =
++    const SkColor system_fallback =
 +        color_provider ? color_provider->GetColor(ui::kColorBubbleBackground)
 +                       : SK_ColorWHITE;
-+    flags.setColor(SkColorSetA(base_color, 235));
++    const SkColor base_color =
++        aqura_theme::CardBackground(profile_, system_fallback);
++    flags.setColor(SkColorSetA(base_color, 220));
 +    canvas->DrawPath(BuildSquirclePath(card_rect, radius_), flags);
++    const SkColor accent = aqura_theme::AccentColor(profile_);
++    if (accent != SK_ColorTRANSPARENT) {
++      cc::PaintFlags stroke;
++      stroke.setAntiAlias(true);
++      stroke.setStyle(cc::PaintFlags::kStroke_Style);
++      stroke.setStrokeWidth(1.5f);
++      stroke.setColor(SkColorSetA(accent, 110));
++      const gfx::Rect inset_rect(card_rect.x() + 1, card_rect.y() + 1,
++                                card_rect.width() - 2,
++                                card_rect.height() - 2);
++      canvas->DrawPath(
++          BuildSquirclePath(inset_rect, std::max(1.f, radius_ - 1)), stroke);
++    }
 +  }
 +
 + private:
++  raw_ptr<Profile> profile_ = nullptr;
 +  float radius_;
 +};
 +
@@ -542,6 +744,12 @@
 +  }
 +  web_contents_ = CreateWebContents(profile, url);
 +  Observe(web_contents_.get());
++  pref_registrar_.Init(
++      profile->GetPrefs(),
++      base::BindRepeating(&GlancePanel::OnThemePrefChanged,
++                          base::Unretained(this)));
++  pref_registrar_.Add(prefs::kAquraThemeMode);
++  pref_registrar_.Add(prefs::kAquraThemeAccent);
 +
 +  const gfx::Rect anchor_bounds = anchor_widget_->GetWindowBounds();
 +  const int width = std::max(640, anchor_bounds.width() * 7 / 10);
@@ -589,7 +797,8 @@
 +  widget_->Init(std::move(params));
 +
 +  auto* contents_view =
-+      widget_->SetContentsView(std::make_unique<SquircleCardView>(20.f));
++      widget_->SetContentsView(std::make_unique<SquircleCardView>(profile, 20.f));
++  card_view_ = contents_view;
 +  auto* layout = static_cast<views::BoxLayout*>(
 +      contents_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
 +          views::BoxLayout::Orientation::kVertical, gfx::Insets(26), 8)));
@@ -689,6 +898,12 @@
 +  if (t >= 1.0) {
 +    animation_timer_.Stop();
 +    widget_->SetBounds(final_bounds_);
++  }
++}
++
++void GlancePanel::OnThemePrefChanged(const std::string& pref_name) {
++  if (card_view_) {
++    card_view_->SchedulePaint();
 +  }
 +}
 +
@@ -864,12 +1079,14 @@
 +#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_BOOSTS_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/boosts.cc
-@@ -0,0 +1,848 @@
+@@ -0,0 +1,885 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/ui/views/renderer_context_menu/boosts.h"
++#include "chrome/browser/ui/views/renderer_context_menu/aqura_theme.h"
++#include "components/prefs/pref_change_registrar.h"
 +
 +#include <algorithm>
 +#include <cmath>
@@ -954,7 +1171,8 @@
 +// translucent widget (mica-style tint; see ROADMAP notes).
 +class SquircleCardView : public views::View {
 + public:
-+  explicit SquircleCardView(float radius) : radius_(radius) {}
++  SquircleCardView(Profile* profile, float radius)
++      : profile_(profile), radius_(radius) {}
 +
 + protected:
 +  void OnPaint(gfx::Canvas* canvas) override {
@@ -976,14 +1194,30 @@
 +                       flags);
 +    }
 +    const ui::ColorProvider* color_provider = GetColorProvider();
-+    const SkColor base_color =
++    const SkColor system_fallback =
 +        color_provider ? color_provider->GetColor(ui::kColorBubbleBackground)
 +                       : SK_ColorWHITE;
-+    flags.setColor(SkColorSetA(base_color, 235));
++    const SkColor base_color =
++        aqura_theme::CardBackground(profile_, system_fallback);
++    flags.setColor(SkColorSetA(base_color, 220));
 +    canvas->DrawPath(BuildSquirclePath(card_rect, radius_), flags);
++    const SkColor accent = aqura_theme::AccentColor(profile_);
++    if (accent != SK_ColorTRANSPARENT) {
++      cc::PaintFlags stroke;
++      stroke.setAntiAlias(true);
++      stroke.setStyle(cc::PaintFlags::kStroke_Style);
++      stroke.setStrokeWidth(1.5f);
++      stroke.setColor(SkColorSetA(accent, 110));
++      const gfx::Rect inset_rect(card_rect.x() + 1, card_rect.y() + 1,
++                                card_rect.width() - 2,
++                                card_rect.height() - 2);
++      canvas->DrawPath(
++          BuildSquirclePath(inset_rect, std::max(1.f, radius_ - 1)), stroke);
++    }
 +  }
 +
 + private:
++  raw_ptr<Profile> profile_ = nullptr;
 +  float radius_;
 +};
 +
@@ -1390,7 +1624,9 @@
 +    widget_->Init(std::move(params));
 +
 +    auto* contents_view =
-+        widget_->SetContentsView(std::make_unique<SquircleCardView>(16.f));
++        widget_->SetContentsView(
++            std::make_unique<SquircleCardView>(profile_, 16.f));
++    card_view_ = contents_view;
 +    auto* contents_layout = static_cast<views::BoxLayout*>(
 +        contents_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
 +            views::BoxLayout::Orientation::kVertical, gfx::Insets(32), 12)));
@@ -1470,6 +1706,14 @@
 +            u"Save Boost"));
 +    save_button->SetStyle(ui::ButtonStyle::kProminent);
 +
++    if (profile_) {
++      pref_registrar_.Init(
++          profile_->GetPrefs(),
++          base::BindRepeating(&BoostsEditor::OnThemePrefChanged,
++                              base::Unretained(this)));
++      pref_registrar_.Add(prefs::kAquraThemeMode);
++      pref_registrar_.Add(prefs::kAquraThemeAccent);
++    }
 +    widget_->AddObserver(this);
 +    anchor_widget_->AddObserver(this);
 +    widget_->Show();
@@ -1531,6 +1775,12 @@
 +    if (t >= 1.0) {
 +      animation_timer_.Stop();
 +      widget_->SetBounds(final_bounds_);
++    }
++  }
++
++  void OnThemePrefChanged(const std::string& pref_name) {
++    if (card_view_) {
++      card_view_->SchedulePaint();
 +    }
 +  }
 +
@@ -1600,6 +1850,8 @@
 +  base::TimeTicks animation_start_;
 +  gfx::Rect start_bounds_;
 +  gfx::Rect final_bounds_;
++  raw_ptr<views::View> card_view_ = nullptr;
++  base::PrefChangeRegistrar pref_registrar_;
 +};
 +
 +}  // namespace

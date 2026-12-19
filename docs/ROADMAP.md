@@ -47,6 +47,11 @@ Zen is Firefox/XUL, this is Chromium/C++ — so they are reimplemented:
       shadows into a transparent window margin.
       Patch verified against Chromium 159 sources; not yet compiled
       (needs CI) and Esc-to-close is still TODO.
+- [x] Aqura theme selector (Appearance settings): card mode
+      System/Light/Dark using Zen's Boosts color tokens
+      (light-dark(#fcfcfe, #171717) at mica opacity) plus accent
+      presets (blue/violet/pink/orange/green/none) drawn as a
+      squircle ring; panels repaint live on pref changes.
 - [x] Glance settings toggle (`aqura.glance.enabled`, Appearance page,
       default on; hides the menu item and disables Shift+click) and
       Shift+click a link to peek in Glance instead of a new window
