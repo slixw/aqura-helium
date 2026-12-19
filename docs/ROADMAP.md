@@ -24,9 +24,12 @@ Zen is Firefox/XUL, this is Chromium/C++ — so they are reimplemented:
       highlight, click to delete that component; the selector is
       re-applied on every visit to the site). Stored per host in the
       `aqura.boosts` pref; injected via isolated-world scripts on page
-      load, in a matching squircle/mica editor card with prominent Save.
-      The zapper shows a Zen-style bottom pill bar and red hover
-      highlight with crosshair cursor. Zap selections travel via
+      load, in a matching squircle/mica editor card (grow-in
+      animation, prominent Save) that also lists deleted components
+      with Restore, and can arm the zapper itself. The zapper is
+      Zen-style: bottom bar with hover preview, zapped-element
+      chips with unzap, red highlight tint and crosshair cursor;
+      elements are hidden (not removed) so unzap works in-session. Zap selections travel via
       localStorage and are migrated into the pref on the next load.
       Glance+Boosts ship as one patch (add-glance-and-boosts.patch),
       verified against Chromium 159 sources; not yet compiled (CI).
@@ -39,7 +42,9 @@ Zen is Firefox/XUL, this is Chromium/C++ — so they are reimplemented:
       window, with a header showing the page title plus
       "Open in tab" (split into a real tab, like Zen) and Close.
       Opening animates along Zen's arc (400ms, 30px lift) from the
-      click point.
+      click point, closes with Zen's 150ms fade, and sits over a
+      dimmed click-to-close backdrop. Cards paint soft layered
+      shadows into a transparent window margin.
       Patch verified against Chromium 159 sources; not yet compiled
       (needs CI) and Esc-to-close is still TODO.
 - [x] Glance settings toggle (`aqura.glance.enabled`, Appearance page,

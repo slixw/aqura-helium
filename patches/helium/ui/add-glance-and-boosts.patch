@@ -256,7 +256,7 @@
  inline constexpr char kShowForwardButton[] = "browser.show_forward_button";
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,94 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -317,6 +317,7 @@
 +                 const GURL& url,
 +                 const gfx::Point& origin_in_screen);
 +  void Close();
++  void FinalClose();
 +  void RemoveBackdrop();
 +  void OnCloseClicked(views::Button* sender);
 +  void OnOpenInTabClicked(views::Button* sender);
@@ -340,6 +341,7 @@
 +  raw_ptr<views::Label> title_label_ = nullptr;
 +  raw_ptr<views::View> backdrop_ = nullptr;
 +  bool anchor_destroying_ = false;
++  bool closing_ = false;
 +
 +  // Arc open animation (Zen: 400ms, 30px mid-flight lift).
 +  base::RepeatingTimer animation_timer_;
@@ -351,7 +353,7 @@
 +#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_GLANCE_PANEL_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.cc
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,443 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -439,14 +441,29 @@
 +
 + protected:
 +  void OnPaint(gfx::Canvas* canvas) override {
++    const gfx::Rect bounds = GetLocalBounds();
++    const gfx::Rect card_rect(bounds.x() + 16, bounds.y() + 16,
++                             bounds.width() - 32, bounds.height() - 32);
 +    cc::PaintFlags flags;
 +    flags.setAntiAlias(true);
++    // Soft layered drop shadow (Zen's --zen-big-shadow approximation),
++    // drawn outside the card into the widget's transparent margin.
++    const int kShadowAlphas[3] = {44, 28, 16};
++    for (int i = 1; i <= 3; ++i) {
++      const gfx::Rect shadow_rect(card_rect.x() - i * 4,
++                                  card_rect.y() - i * 4 + i * 2,
++                                  card_rect.width() + i * 8,
++                                  card_rect.height() + i * 8);
++      flags.setColor(SkColorSetARGB(kShadowAlphas[i - 1], 0, 0, 0));
++      canvas->DrawPath(BuildSquirclePath(shadow_rect, radius_ + i * 4),
++                       flags);
++    }
 +    const ui::ColorProvider* color_provider = GetColorProvider();
 +    const SkColor base_color =
 +        color_provider ? color_provider->GetColor(ui::kColorBubbleBackground)
 +                       : SK_ColorWHITE;
 +    flags.setColor(SkColorSetA(base_color, 235));
-+    canvas->DrawPath(BuildSquirclePath(GetLocalBounds(), radius_), flags);
++    canvas->DrawPath(BuildSquirclePath(card_rect, radius_), flags);
 +  }
 +
 + private:
@@ -533,6 +550,10 @@
 +      anchor_bounds.x() + (anchor_bounds.width() - width) / 2,
 +      anchor_bounds.y() + (anchor_bounds.height() - height) / 2, width,
 +      height);
++  // Expand by the shadow margin painted by SquircleCardView.
++  final_bounds_ = gfx::Rect(final_bounds_.x() - 16, final_bounds_.y() - 16,
++                            final_bounds_.width() + 32,
++                            final_bounds_.height() + 32);
 +
 +  // Arc start: small rect centered on the click point (clamped inside
 +  // the anchor window), or top-center when no point was supplied.
@@ -546,6 +567,9 @@
 +  origin.set_y(std::clamp(origin.y(), anchor_bounds.y() + 60,
 +                          anchor_bounds.bottom() - 60));
 +  start_bounds_ = gfx::Rect(origin.x() - 90, origin.y() - 60, 180, 120);
++  start_bounds_ = gfx::Rect(start_bounds_.x() - 16, start_bounds_.y() - 16,
++                            start_bounds_.width() + 32,
++                            start_bounds_.height() + 32);
 +
 +  // Dim the browser window behind the panel.
 +  if (views::View* root = anchor_widget_->GetRootView()) {
@@ -568,7 +592,7 @@
 +      widget_->SetContentsView(std::make_unique<SquircleCardView>(20.f));
 +  auto* layout = static_cast<views::BoxLayout*>(
 +      contents_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+          views::BoxLayout::Orientation::kVertical, gfx::Insets(10), 8)));
++          views::BoxLayout::Orientation::kVertical, gfx::Insets(26), 8)));
 +
 +  auto* header =
 +      contents_view->AddChildView(std::make_unique<views::View>());
@@ -584,10 +608,18 @@
 +      base::BindRepeating(&GlancePanel::OnOpenInTabClicked,
 +                          base::Unretained(this)),
 +      u"Open in tab"));
-+  header->AddChildView(std::make_unique<views::MdTextButton>(
-+      base::BindRepeating(&GlancePanel::OnCloseClicked,
-+                          base::Unretained(this)),
-+      u"Close"));
++  auto* close_button = header->AddChildView(
++      std::make_unique<views::MdTextButton>(
++          base::BindRepeating(&GlancePanel::OnCloseClicked,
++                              base::Unretained(this)),
++          u"\u00D7"));
++  close_button->SetPreferredSize({32, 32});
++  close_button->SetPaintToLayer();
++  if (close_button->layer()) {
++    close_button->layer()->SetRoundedCornerRadius(
++        gfx::RoundedCornersF(16, 16, 16, 16));
++    close_button->layer()->SetMasksToBounds(true);
++  }
 +
 +  auto web_view = std::make_unique<views::WebView>(profile);
 +  web_view->SetWebContents(web_contents_.get());
@@ -618,6 +650,20 @@
 +}
 +
 +void GlancePanel::OnAnimationTick() {
++  if (closing_) {
++    // Zen fade-out when glance closes (0.15s ease-in-out opacity).
++    const double elapsed_ms =
++        (base::TimeTicks::Now() - animation_start_).InMillisecondsF();
++    const double t = std::min(1.0, elapsed_ms / 150.0);
++    if (widget_) {
++      widget_->SetOpacity(1.0 - t);
++    }
++    if (t >= 1.0) {
++      animation_timer_.Stop();
++      FinalClose();
++    }
++    return;
++  }
 +  if (!widget_) {
 +    animation_timer_.Stop();
 +    return;
@@ -672,6 +718,23 @@
 +}
 +
 +void GlancePanel::Close() {
++  if (closing_) {
++    return;
++  }
++  closing_ = true;
++  animation_timer_.Stop();
++  if (!widget_) {
++    FinalClose();
++    return;
++  }
++  animation_start_ = base::TimeTicks::Now();
++  animation_timer_.Start(
++      FROM_HERE, base::Milliseconds(16),
++      base::BindRepeating(&GlancePanel::OnAnimationTick,
++                          base::Unretained(this)));
++}
++
++void GlancePanel::FinalClose() {
 +  animation_timer_.Stop();
 +  Observe(nullptr);
 +  if (widget_) {
@@ -801,7 +864,7 @@
 +#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_BOOSTS_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/boosts.cc
-@@ -0,0 +1,620 @@
+@@ -0,0 +1,848 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -815,6 +878,7 @@
 +#include <vector>
 +
 +#include "base/functional/bind.h"
++#include "base/timer/timer.h"
 +#include "base/memory/raw_ptr.h"
 +#include "base/strings/stringprintf.h"
 +#include "base/strings/utf_string_conversions.h"
@@ -894,14 +958,29 @@
 +
 + protected:
 +  void OnPaint(gfx::Canvas* canvas) override {
++    const gfx::Rect bounds = GetLocalBounds();
++    const gfx::Rect card_rect(bounds.x() + 16, bounds.y() + 16,
++                             bounds.width() - 32, bounds.height() - 32);
 +    cc::PaintFlags flags;
 +    flags.setAntiAlias(true);
++    // Soft layered drop shadow (Zen's --zen-big-shadow approximation),
++    // drawn outside the card into the widget's transparent margin.
++    const int kShadowAlphas[3] = {44, 28, 16};
++    for (int i = 1; i <= 3; ++i) {
++      const gfx::Rect shadow_rect(card_rect.x() - i * 4,
++                                  card_rect.y() - i * 4 + i * 2,
++                                  card_rect.width() + i * 8,
++                                  card_rect.height() + i * 8);
++      flags.setColor(SkColorSetARGB(kShadowAlphas[i - 1], 0, 0, 0));
++      canvas->DrawPath(BuildSquirclePath(shadow_rect, radius_ + i * 4),
++                       flags);
++    }
 +    const ui::ColorProvider* color_provider = GetColorProvider();
 +    const SkColor base_color =
 +        color_provider ? color_provider->GetColor(ui::kColorBubbleBackground)
 +                       : SK_ColorWHITE;
 +    flags.setColor(SkColorSetA(base_color, 235));
-+    canvas->DrawPath(BuildSquirclePath(GetLocalBounds(), radius_), flags);
++    canvas->DrawPath(BuildSquirclePath(card_rect, radius_), flags);
 +  }
 +
 + private:
@@ -1005,6 +1084,30 @@
 +  prefs->Set(prefs::kAquraBoosts, base::Value(std::move(boosts)));
 +}
 +
++void RemoveZapSelector(Profile* profile,
++                         const std::string& host,
++                         const std::string& selector) {
++  if (!profile || host.empty()) {
++    return;
++  }
++  PrefService* prefs = profile->GetPrefs();
++  base::Value::Dict boosts = prefs->GetDict(prefs::kAquraBoosts).Clone();
++  base::Value::Dict* host_dict = boosts.FindDict(host);
++  if (!host_dict) {
++    return;
++  }
++  base::Value::List kept;
++  if (const base::Value::List* existing = host_dict->FindList(kBoostZapKey)) {
++    for (const base::Value& value : *existing) {
++      if (!value.is_string() || value.GetString() != selector) {
++        kept.Append(value.Clone());
++      }
++    }
++  }
++  host_dict->Set(kBoostZapKey, std::move(kept));
++  prefs->Set(prefs::kAquraBoosts, base::Value(std::move(boosts)));
++}
++
 +void AddZapSelectors(Profile* profile,
 +                     const std::string& host,
 +                     const std::vector<std::string>& new_selectors) {
@@ -1054,6 +1157,12 @@
 +              JsonEscape(css) + ";";
 +  }
 +  if (!zaps.empty()) {
++    script +=
++        "let zs=document.getElementById('aqura-boosts-zapped-style');"
++        "if(!zs){zs=document.createElement('style');"
++        "zs.id='aqura-boosts-zapped-style';"
++        "zs.textContent='.aqura-zapped{display:none!important}';"
++        "(document.head||document.documentElement).appendChild(zs);}";
 +    script += "for(const sel of [";
 +    for (size_t i = 0; i < zaps.size(); ++i) {
 +      if (i != 0) {
@@ -1062,7 +1171,7 @@
 +      script += JsonEscape(zaps[i]);
 +    }
 +    script += "]){try{document.querySelectorAll(sel)"
-+              ".forEach(e=>e.remove());}catch(err){}}";
++              ".forEach(e=>e.classList.add('aqura-zapped'));}catch(err){}}";
 +  }
 +  script += "})();";
 +  render_frame_host->ExecuteJavaScriptInIsolatedWorld(
@@ -1073,6 +1182,12 @@
 +constexpr char kZapScript[] = R"JS((()=>{
 +  if (window.__aquraZapActive) return;
 +  window.__aquraZapActive = true;
++  if (!document.getElementById('aqura-boosts-zapped-style')) {
++    const zs = document.createElement('style');
++    zs.id = 'aqura-boosts-zapped-style';
++    zs.textContent = '.aqura-zapped{display:none!important}';
++    (document.head || document.documentElement).appendChild(zs);
++  }
 +  const style = document.createElement('style');
 +  style.id = 'aqura-zap-highlight';
 +  style.textContent =
@@ -1080,17 +1195,38 @@
 +      'outline-offset:-2px;background-color:rgba(255,59,48,.08)!important}' +
 +      '*{cursor:crosshair!important}';
 +  (document.head || document.documentElement).appendChild(style);
++
++  // Zen-style zap bar: bottom strip with helper text, chips for zapped
++  // elements (with unzap), and a Done button.
 +  const bar = document.createElement('div');
 +  bar.id = 'aqura-zap-bar';
-+  bar.textContent =
-+      'Aqura Boosts — click an element to zap it · Esc to cancel';
 +  bar.style.cssText =
-+      'position:fixed;left:50%;transform:translateX(-50%);bottom:18px;' +
-+      'z-index:2147483647;background:rgba(28,28,30,.92);color:#fff;' +
-+      'font:500 13px system-ui,sans-serif;padding:10px 18px;' +
-+      'border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.35);' +
-+      'pointer-events:none';
++      'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;' +
++      'display:flex;align-items:center;gap:8px;padding:10px;' +
++      'background:rgba(28,28,30,.96);' +
++      'border-top:1px solid rgba(255,255,255,.14);' +
++      'color:#fff;font:13px system-ui,sans-serif';
++  const title = document.createElement('span');
++  title.textContent = 'Boosts';
++  title.style.fontWeight = '700';
++  const helper = document.createElement('span');
++  helper.style.cssText = 'flex:1 1 auto;text-align:center;opacity:.8';
++  helper.textContent = 'Click an element to zap it';
++  const list = document.createElement('span');
++  list.style.cssText =
++      'display:flex;flex:1 1 auto;align-items:center;gap:6px;' +
++      'min-width:0;overflow-x:auto;white-space:nowrap';
++  const done = document.createElement('button');
++  done.textContent = 'Done';
++  done.style.cssText =
++      'height:30px;padding:0 12px;border:none;border-radius:8px;' +
++      'background:linear-gradient(0deg,#afafaf,#e5e5e5);color:#222;' +
++      'font:700 13px system-ui,sans-serif;cursor:pointer';
++  done.addEventListener('click', () => cleanup());
++  bar.append(title, helper, list, done);
 +  document.documentElement.appendChild(bar);
++
++  const zapped = [];
 +  let current = null;
 +  function selectorFor(el) {
 +    const parts = [];
@@ -1114,6 +1250,37 @@
 +    }
 +    return parts.join(' > ');
 +  }
++  function previewFor(el) {
++    let label = el.tagName.toLowerCase();
++    if (el.id) label += '#' + el.id;
++    return label;
++  }
++  function addChip(entry) {
++    const chip = document.createElement('span');
++    chip.style.cssText =
++        'display:inline-flex;align-items:center;gap:6px;' +
++        'background:rgba(255,255,255,.14);border-radius:8px;' +
++        'padding:4px 6px 4px 10px;font-size:12px';
++    const text = document.createElement('span');
++    text.textContent = entry.selector.length > 28
++        ? '…' + entry.selector.slice(-27) : entry.selector;
++    const unzap = document.createElement('button');
++    unzap.textContent = '×';
++    unzap.title = 'Restore element';
++    unzap.style.cssText =
++        'height:24px;min-width:24px;border:none;border-radius:8px;' +
++        'background:linear-gradient(0deg,#afafaf,#e5e5e5);color:#222;' +
++        'font:700 13px system-ui,sans-serif;cursor:pointer;line-height:1';
++    unzap.addEventListener('click', () => {
++      entry.el.classList.remove('aqura-zapped');
++      chip.remove();
++      const i = zapped.indexOf(entry);
++      if (i >= 0) zapped.splice(i, 1);
++      if (!zapped.length) helper.textContent = 'Click an element to zap it';
++    });
++    chip.append(text, unzap);
++    list.appendChild(chip);
++  }
 +  function cleanup() {
 +    if (current && current.classList) {
 +      current.classList.remove('aqura-zap-target');
@@ -1127,6 +1294,7 @@
 +    document.removeEventListener('keydown', onKey, true);
 +  }
 +  function onHover(e) {
++    if (bar.contains(e.target)) return;
 +    if (current && current !== e.target && current.classList) {
 +      current.classList.remove('aqura-zap-target');
 +    }
@@ -1134,14 +1302,18 @@
 +    if (current && current.classList) {
 +      current.classList.add('aqura-zap-target');
 +    }
++    if (current && current.tagName) {
++      helper.textContent =
++          'Zap: ' + previewFor(current) + ' — click to delete';
++    }
 +  }
 +  function onClick(e) {
++    if (bar.contains(e.target)) return;
 +    e.preventDefault();
 +    e.stopPropagation();
 +    const target = current || e.target;
 +    if (!target || !target.tagName ||
 +        target === document.documentElement || target === document.body) {
-+      cleanup();
 +      return;
 +    }
 +    const selector = selectorFor(target);
@@ -1150,8 +1322,13 @@
 +      const prev = localStorage.getItem(key);
 +      localStorage.setItem(key, prev ? prev + '\n' + selector : selector);
 +    } catch (err) {}
-+    target.remove();
-+    cleanup();
++    target.classList.remove('aqura-zap-target');
++    target.classList.add('aqura-zapped');
++    if (current === target) current = null;
++    const entry = {el: target, selector: selector};
++    zapped.push(entry);
++    addChip(entry);
++    helper.textContent = 'Click an element to zap it';
 +  }
 +  function onKey(e) {
 +    if (e.key === 'Escape') cleanup();
@@ -1191,14 +1368,22 @@
 +    widget_ = std::make_unique<views::Widget>();
 +    views::Widget::InitParams params(
 +        views::Widget::InitParams::Ownership::CLIENT_OWNS_WIDGET,
-+        views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
++        views::Widget::InitParams::Type::TYPE_WINDOW_FRAMELESS);
 +    const gfx::Rect anchor_bounds = anchor_widget_->GetWindowBounds();
-+    const int width = 640;
-+    const int height = 540;
-+    params.bounds = gfx::Rect(
++    // Card size plus the 16px shadow margin painted by SquircleCardView.
++    const int width = 640 + 32;
++    const int height = 620 + 32;
++    final_bounds_ = gfx::Rect(
 +        anchor_bounds.x() + (anchor_bounds.width() - width) / 2,
 +        anchor_bounds.y() + (anchor_bounds.height() - height) / 2, width,
 +        height);
++    const int start_width = width * 92 / 100;
++    const int start_height = height * 92 / 100;
++    start_bounds_ = gfx::Rect(
++        final_bounds_.x() + (width - start_width) / 2,
++        final_bounds_.y() + (height - start_height) / 2, start_width,
++        start_height);
++    params.bounds = start_bounds_;
 +    params.name = "BoostsEditor";
 +    params.rounded_corners = gfx::RoundedCornersF(16, 16, 16, 16);
 +    params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
@@ -1208,9 +1393,13 @@
 +        widget_->SetContentsView(std::make_unique<SquircleCardView>(16.f));
 +    auto* contents_layout = static_cast<views::BoxLayout*>(
 +        contents_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+            views::BoxLayout::Orientation::kVertical, gfx::Insets(16), 12)));
++            views::BoxLayout::Orientation::kVertical, gfx::Insets(32), 12)));
++    contents_view->AddChildView(std::make_unique<views::Label>(u"Boosts"));
 +    contents_view->AddChildView(std::make_unique<views::Label>(
-+        u"Boost CSS for " + base::UTF8ToUTF16(host_)));
++        u"Custom CSS and deleted components for " +
++        base::UTF8ToUTF16(host_)));
++    contents_view->AddChildView(
++        std::make_unique<views::Label>(u"Custom CSS"));
 +    auto* text_field = contents_view->AddChildView(
 +        std::make_unique<views::TextField>());
 +    text_field_ = text_field;
@@ -1218,16 +1407,56 @@
 +    text_field_->SetPlaceholderText(u"/* CSS applied to this site */");
 +    text_field_->SetText(
 +        base::UTF8ToUTF16(GetBoostCss(profile_, host_)));
-+    text_field_->SetPreferredSize({608, 340});
++    text_field_->SetPreferredSize({576, 180});
 +    contents_layout->SetFlexForView(text_field_, 1);
++
++    // Deleted components (zapped selectors) with in-place restore,
++    // mirroring Zen Boosts' component list.
++    contents_view->AddChildView(
++        std::make_unique<views::Label>(u"Deleted components"));
++    const std::vector<std::string> zaps = GetZapSelectors(profile_, host_);
++    if (zaps.empty()) {
++      contents_view->AddChildView(std::make_unique<views::Label>(
++          u"None yet - use Zap element to delete components."));
++    } else {
++      size_t shown = 0;
++      for (const std::string& selector : zaps) {
++        if (shown++ >= 4) {
++          break;
++        }
++        auto* row =
++            contents_view->AddChildView(std::make_unique<views::View>());
++        auto* row_layout = static_cast<views::BoxLayout*>(
++            row->SetLayoutManager(std::make_unique<views::BoxLayout>(
++                views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8)));
++        auto* selector_label =
++            row->AddChildView(std::make_unique<views::Label>(
++                base::UTF8ToUTF16(selector)));
++        selector_label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++        auto* row_spacer = row->AddChildView(std::make_unique<views::View>());
++        row_layout->SetFlexForView(row_spacer, 1);
++        row->AddChildView(std::make_unique<views::MdTextButton>(
++            base::BindRepeating(&BoostsEditor::OnRestoreClicked,
++                                base::Unretained(this), selector),
++            u"Restore"));
++      }
++      if (zaps.size() > 4) {
++        contents_view->AddChildView(std::make_unique<views::Label>(
++            base::StringPrintf(u"+ %zu more", zaps.size() - 4)));
++      }
++    }
 +    contents_view->AddChildView(std::make_unique<views::Label>(
-+        u"To delete page components, right-click the page and choose "
-+        u"'Zap element'."));
++        u"Restored components return after reloading the page."));
++
 +    auto* button_row =
 +        contents_view->AddChildView(std::make_unique<views::View>());
 +    auto* row_layout = static_cast<views::BoxLayout*>(
 +        button_row->SetLayoutManager(std::make_unique<views::BoxLayout>(
 +            views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8)));
++    button_row->AddChildView(std::make_unique<views::MdTextButton>(
++        base::BindRepeating(&BoostsEditor::OnZapClicked,
++                            base::Unretained(this)),
++        u"Zap element"));
 +    auto* spacer = button_row->AddChildView(std::make_unique<views::View>());
 +    row_layout->SetFlexForView(spacer, 1);
 +    button_row->AddChildView(std::make_unique<views::MdTextButton>(
@@ -1246,9 +1475,65 @@
 +    widget_->Show();
 +    widget_->Activate();
 +    text_field_->RequestFocus();
++
++    // Gentle grow-in, like Zen's editor window animations.
++    animation_start_ = base::TimeTicks::Now();
++    animation_timer_.Start(
++        FROM_HERE, base::Milliseconds(16),
++        base::BindRepeating(&BoostsEditor::OnAnimationTick,
++                            base::Unretained(this)));
 +  }
 +
 + private:
++  void OnRestoreClicked(const std::string& selector,
++                        views::Button* sender) {
++    RemoveZapSelector(profile_, host_, selector);
++    if (sender && sender->parent() && sender->parent()->parent()) {
++      auto removed =
++          sender->parent()->parent()->RemoveChildView(sender->parent());
++    }
++    if (web_contents()) {
++      if (auto* rfh = web_contents()->GetPrimaryMainFrame()) {
++        rfh->ExecuteJavaScriptInIsolatedWorld(
++            base::UTF8ToUTF16(
++                "(document.querySelectorAll(" + JsonEscape(selector) +
++                ").forEach(e=>e.classList.remove('aqura-zapped')))"),
++            content::RenderFrameHost::JavaScriptResultCallback(),
++            kBoostsWorldId);
++      }
++    }
++  }
++
++  void OnZapClicked(views::Button* sender) {
++    content::WebContents* contents = web_contents();
++    Close();
++    boosts::ZapElement(contents);
++  }
++
++  void OnAnimationTick() {
++    if (!widget_) {
++      animation_timer_.Stop();
++      return;
++    }
++    const double elapsed_ms =
++        (base::TimeTicks::Now() - animation_start_).InMillisecondsF();
++    const double t = std::min(1.0, elapsed_ms / 180.0);
++    const double ease = 1.0 - std::pow(1.0 - t, 3.0);
++    widget_->SetBounds(gfx::Rect(
++        std::lround(start_bounds_.x() +
++                    (final_bounds_.x() - start_bounds_.x()) * ease),
++        std::lround(start_bounds_.y() +
++                    (final_bounds_.y() - start_bounds_.y()) * ease),
++        std::lround(start_bounds_.width() +
++                    (final_bounds_.width() - start_bounds_.width()) * ease),
++        std::lround(start_bounds_.height() +
++                    (final_bounds_.height() - start_bounds_.height()) * ease)));
++    if (t >= 1.0) {
++      animation_timer_.Stop();
++      widget_->SetBounds(final_bounds_);
++    }
++  }
++
 +  void OnSaveClicked(views::Button* sender) {
 +    if (profile_ && text_field_) {
 +      SetBoostCss(profile_, host_,
@@ -1266,6 +1551,7 @@
 +  }
 +
 +  void Close() {
++    animation_timer_.Stop();
 +    Observe(nullptr);
 +    if (widget_) {
 +      widget_->RemoveObserver(this);
@@ -1281,6 +1567,7 @@
 +  // views::WidgetObserver:
 +  void OnWidgetDestroying(views::Widget* widget) override {
 +    if (widget == widget_.get()) {
++      animation_timer_.Stop();
 +      Observe(nullptr);
 +      if (anchor_widget_) {
 +        anchor_widget_->RemoveObserver(this);
@@ -1309,6 +1596,10 @@
 +  raw_ptr<views::TextField> text_field_ = nullptr;
 +  raw_ptr<Profile> profile_ = nullptr;
 +  std::string host_;
++  base::RepeatingTimer animation_timer_;
++  base::TimeTicks animation_start_;
++  gfx::Rect start_bounds_;
++  gfx::Rect final_bounds_;
 +};
 +
 +}  // namespace
