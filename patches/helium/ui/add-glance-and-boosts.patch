@@ -537,7 +537,7 @@
 +#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_GLANCE_PANEL_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/renderer_context_menu/glance_panel.cc
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,477 @@
 +// Copyright 2026 The Aqura Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -752,8 +752,11 @@
 +  pref_registrar_.Add(prefs::kAquraThemeAccent);
 +
 +  const gfx::Rect anchor_bounds = anchor_widget_->GetWindowBounds();
-+  const int width = std::max(640, anchor_bounds.width() * 7 / 10);
-+  const int height = std::max(480, anchor_bounds.height() * 4 / 5);
++  // Zen detached Glance proportions: 80% width (capped), near-full
++  // height with a small inset (12px top/bottom at normal sizes).
++  const int width =
++      std::min(1600, std::max(280, anchor_bounds.width() * 4 / 5));
++  const int height = std::max(320, anchor_bounds.height() - 24);
 +  final_bounds_ = gfx::Rect(
 +      anchor_bounds.x() + (anchor_bounds.width() - width) / 2,
 +      anchor_bounds.y() + (anchor_bounds.height() - height) / 2, width,
