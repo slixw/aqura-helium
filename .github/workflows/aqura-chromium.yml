@@ -50,6 +50,12 @@ jobs:
           mkdir -p build/download_cache
           python3 utils/downloads.py retrieve -i downloads.ini -c build/download_cache
           python3 utils/downloads.py unpack -i downloads.ini -c build/download_cache build/src
+          # Linux overlay tarball (provides buildtools/linux64/gn etc.),
+          # mirroring helium-linux downloads.ini + shared.sh fetch_sources.
+          VER=$(cat chromium_version.txt)
+          curl -L -o build/download_cache/chromium-linux.tar.zst \
+            "https://tarballs.imput.net/chromium-$VER/chromium-$VER-linux-x64.tar.zst"
+          tar --zstd -xf build/download_cache/chromium-linux.tar.zst -C build/src --strip-components=1
           python3 utils/downloads.py retrieve -i deps.ini -c build/download_cache
           python3 utils/downloads.py unpack -i deps.ini -c build/download_cache build/src
 
