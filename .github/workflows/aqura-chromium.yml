@@ -102,3 +102,5 @@ jobs:
             build/src/out/Default/chrome_sandbox
           retention-days: 5
           if-no-files-found: ignore
+
+# Registered on default branch aqura (2026-12-19).
