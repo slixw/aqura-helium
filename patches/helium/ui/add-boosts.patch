@@ -1,0 +1,694 @@
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -323,6 +323,8 @@
+ #define IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW 50111
+ #define IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST 50112
+ #define IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED 50113
++#define IDC_CONTENT_CONTEXT_ZAP_ELEMENT 50114
++#define IDC_CONTENT_CONTEXT_EDIT_BOOST 50115
+ // Image items.
+ #define IDC_CONTENT_CONTEXT_SAVEIMAGEAS 50120
+ #define IDC_CONTENT_CONTEXT_COPYIMAGELOCATION 50121
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/chrome_content_browser_client.h"
++#include "chrome/browser/ui/views/renderer_context_menu/boosts.h"
+ 
+ #include <algorithm>
+ #include <iterator>
+@@ -9002,6 +9003,8 @@
+   // WebContentsObservers goes through the separate function, to ensure that the
+   // (rare) additions of universal helpers are code reviewed by separate OWNERS.
+   AttachUniversalWebContentsObservers(web_contents);
++  // Aqura Boosts: apply per-site CSS/zap rules on every page load.
++  BoostsObserver::Create(web_contents);
+ }
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -2683,6 +2683,11 @@
+ void RenderViewContextMenu::AppendPageItems() {
+   AppendExitFullscreenItem();
+ 
++  // Aqura Boosts: zap (delete) a page element, or edit this site's Boost
++  // CSS. Handled in RenderViewContextMenuViews::ExecuteCommand.
++  menu_model_.AddItem(IDC_CONTENT_CONTEXT_ZAP_ELEMENT, u"Zap element");
++  menu_model_.AddItem(IDC_CONTENT_CONTEXT_EDIT_BOOST, u"Edit site Boost...");
++
+   const bool glic_below_search =
+       base::FeatureList::IsEnabled(features::kGlicContextMenuBelowSearch);
+ 
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -123,6 +123,7 @@
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ 
+   registry->RegisterBooleanPref(prefs::kAquraGlanceEnabled, true);
++  registry->RegisterDictionaryPref(prefs::kAquraBoosts);
+   registry->RegisterBooleanPref(prefs::kHomePageIsNewTabPage, true,
+                                 pref_registration_flags);
+   registry->RegisterBooleanPref(prefs::kShowHomeButton, false,
+--- a/chrome/browser/ui/views/renderer_context_menu/render_view_context_menu_views.cc
++++ b/chrome/browser/ui/views/renderer_context_menu/render_view_context_menu_views.cc
+@@ -16,6 +16,7 @@
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/renderer_context_menu/boosts.h"
+ #include "chrome/browser/ui/views/renderer_context_menu/glance_panel.h"
+ #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
+ #include "chrome/common/chrome_switches.h"
+@@ -334,6 +335,21 @@
+       break;
+     }
+ 
++    case IDC_CONTENT_CONTEXT_ZAP_ELEMENT: {
++      boosts::ZapElement(GetWebContents());
++      break;
++    }
++
++    case IDC_CONTENT_CONTEXT_EDIT_BOOST: {
++      BrowserWindowInterface* browser = GetBrowser();
++      views::View* anchor_view =
++          browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
++      if (anchor_view && GetWebContents() && GetProfile()) {
++        boosts::ShowEditor(anchor_view, GetWebContents(), GetProfile());
++      }
++      break;
++    }
++
+     case IDC_CONTENT_CONTEXT_OPENLINKGLANCE: {
+       BrowserWindowInterface* browser = GetBrowser();
+       views::View* anchor_view =
+--- a/chrome/browser/ui/views/renderer_context_menu/BUILD.gn
++++ b/chrome/browser/ui/views/renderer_context_menu/BUILD.gn
+@@ -19,6 +19,8 @@
+ 
+ source_set("impl") {
+   sources = [
++    "boosts.cc",
++    "boosts.h",
+     "glance_panel.cc",
+     "glance_panel.h",
+     "render_view_context_menu_views.cc",
+--- a/chrome/common/pref_names.h
++++ b/chrome/common/pref_names.h
+@@ -499,6 +499,10 @@
+ // Aqura: enables the Glance peek preview (link context menu + Shift+click).
+ inline constexpr char kAquraGlanceEnabled[] = "aqura.glance.enabled";
+ 
++// Aqura: per-host Boosts dictionary. Maps host -> {css: string,
++// zap: [selectors]}. See Zen Browser Boosts / Arc Boosts.
++inline constexpr char kAquraBoosts[] = "aqura.boosts";
++
+ // A boolean pref set to true if the Forward button should be visible on the
+ // toolbar.
+ inline constexpr char kShowForwardButton[] = "browser.show_forward_button";
+--- /dev/null
++++ b/chrome/browser/ui/views/renderer_context_menu/boosts.h
+@@ -0,0 +1,62 @@
++// Copyright 2026 The Aqura Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_BOOSTS_H_
++#define CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_BOOSTS_H_
++
++#include "content/public/browser/web_contents_observer.h"
++#include "url/gurl.h"
++
++class Profile;
++
++namespace content {
++class RenderFrameHost;
++class WebContents;
++}  // namespace content
++
++namespace views {
++class View;
++}  // namespace views
++
++// BoostsObserver applies Aqura Boosts (per-site custom CSS and zapped
++// element selectors, modeled on Zen Browser's Boosts) to every main-frame
++// page load. One observer is created per WebContents from
++// ChromeContentBrowserClient::OnWebContentsCreated and deletes itself in
++// WebContentsDestroyed().
++class BoostsObserver : public content::WebContentsObserver {
++ public:
++  static void Create(content::WebContents* contents);
++
++  explicit BoostsObserver(content::WebContents* contents);
++  BoostsObserver(const BoostsObserver&) = delete;
++  BoostsObserver& operator=(const BoostsObserver&) = delete;
++  ~BoostsObserver() override;
++
++ private:
++  // content::WebContentsObserver:
++  void DidFinishLoad(content::RenderFrameHost* render_frame_host,
++                     const GURL& validated_url) override;
++  void WebContentsDestroyed() override;
++
++  void ApplyBoosts(content::RenderFrameHost* render_frame_host,
++                   const GURL& url);
++  void MigratePendingZaps(content::RenderFrameHost* render_frame_host,
++                           const GURL& url);
++  void OnPendingZapsRead(base::Value value);
++};
++
++namespace boosts {
++
++// Arms the element zapper in |contents|: hovering highlights an element,
++// clicking it removes the element and records its selector for the site.
++void ZapElement(content::WebContents* contents);
++
++// Opens the Boost CSS editor for the site currently shown in |contents|.
++void ShowEditor(views::View* anchor_view,
++                content::WebContents* contents,
++                Profile* profile);
++
++}  // namespace boosts
++
++#endif  // CHROME_BROWSER_UI_VIEWS_RENDERER_CONTEXT_MENU_BOOSTS_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/renderer_context_menu/boosts.cc
+@@ -0,0 +1,516 @@
++// Copyright 2026 The Aqura Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/renderer_context_menu/boosts.h"
++
++#include <algorithm>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/memory/raw_ptr.h"
++#include "base/strings/stringprintf.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/view.h"
++#include "ui/views/widget/widget.h"
++
++namespace {
++
++// Isolated world used for all Boosts page injection. Arbitrary non-global
++// IDs are fine; our scripts are idempotent and guarded by window flags.
++constexpr int kBoostsWorldId = 999;
++
++constexpr char kBoostCssKey[] = "css";
++constexpr char kBoostZapKey[] = "zap";
++// localStorage key the zap picker writes pending selectors to (one per
++// line). BoostsObserver migrates them into the profile pref on next load.
++constexpr char kPendingZapsKey[] = "__aqura_zaps__";
++
++// Returns |s| as a quoted JSON string literal.
++std::string JsonEscape(const std::string& s) {
++  std::string out = "\"";
++  for (char c : s) {
++    switch (c) {
++      case '"':
++        out += "\\\"";
++        break;
++      case '\\':
++        out += "\\\\";
++        break;
++      case '\n':
++        out += "\\n";
++        break;
++      case '\r':
++        out += "\\r";
++        break;
++      case '\t':
++        out += "\\t";
++        break;
++      default:
++        if (static_cast<unsigned char>(c) < 0x20) {
++          out += base::StringPrintf("\\u%04x", c);
++        } else {
++          out += c;
++        }
++        break;
++    }
++  }
++  out += "\"";
++  return out;
++}
++
++Profile* GetProfile(content::WebContents* contents) {
++  return contents ? Profile::FromBrowserContext(
++                        contents->GetBrowserContext())
++                  : nullptr;
++}
++
++const base::Value::Dict* FindHostDict(Profile* profile,
++                                      const std::string& host) {
++  if (!profile || host.empty()) {
++    return nullptr;
++  }
++  return profile->GetPrefs()->GetDict(prefs::kAquraBoosts).FindDict(host);
++}
++
++std::string GetBoostCss(Profile* profile, const std::string& host) {
++  const base::Value::Dict* dict = FindHostDict(profile, host);
++  if (!dict) {
++    return "";
++  }
++  const std::string* css = dict->FindString(kBoostCssKey);
++  return css ? *css : "";
++}
++
++std::vector<std::string> GetZapSelectors(Profile* profile,
++                                         const std::string& host) {
++  std::vector<std::string> selectors;
++  const base::Value::Dict* dict = FindHostDict(profile, host);
++  if (!dict) {
++    return selectors;
++  }
++  const base::Value::List* list = dict->FindList(kBoostZapKey);
++  if (!list) {
++    return selectors;
++  }
++  for (const base::Value& value : *list) {
++    if (value.is_string()) {
++      selectors.push_back(value.GetString());
++    }
++  }
++  return selectors;
++}
++
++void SetBoostCss(Profile* profile, const std::string& host,
++                 const std::string& css) {
++  if (!profile || host.empty()) {
++    return;
++  }
++  PrefService* prefs = profile->GetPrefs();
++  base::Value::Dict boosts = prefs->GetDict(prefs::kAquraBoosts).Clone();
++  base::Value::Dict* host_dict = boosts.FindDict(host);
++  if (!host_dict) {
++    boosts.Set(host, base::Value::Dict());
++    host_dict = boosts.FindDict(host);
++  }
++  host_dict->Set(kBoostCssKey, css);
++  prefs->Set(prefs::kAquraBoosts, base::Value(std::move(boosts)));
++}
++
++void AddZapSelectors(Profile* profile,
++                     const std::string& host,
++                     const std::vector<std::string>& new_selectors) {
++  if (!profile || host.empty() || new_selectors.empty()) {
++    return;
++  }
++  PrefService* prefs = profile->GetPrefs();
++  base::Value::Dict boosts = prefs->GetDict(prefs::kAquraBoosts).Clone();
++  base::Value::Dict* host_dict = boosts.FindDict(host);
++  if (!host_dict) {
++    boosts.Set(host, base::Value::Dict());
++    host_dict = boosts.FindDict(host);
++  }
++  base::Value::List list;
++  if (const base::Value::List* existing = host_dict->FindList(kBoostZapKey)) {
++    list = existing->Clone();
++  }
++  for (const std::string& selector : new_selectors) {
++    list.Append(base::Value(selector));
++  }
++  host_dict->Set(kBoostZapKey, std::move(list));
++  prefs->Set(prefs::kAquraBoosts, base::Value(std::move(boosts)));
++}
++
++// Builds and injects the <style>/zap-removal script for |url|'s host into
++// |render_frame_host| via an isolated world (the supported browser-to-page
++// script path in modern Chromium; ExecuteJavaScript is chrome://-only).
++void InjectBoosts(content::RenderFrameHost* render_frame_host,
++                  Profile* profile,
++                  const GURL& url) {
++  if (!render_frame_host || !profile) {
++    return;
++  }
++  const std::string host = url.host();
++  const std::string css = GetBoostCss(profile, host);
++  const std::vector<std::string> zaps = GetZapSelectors(profile, host);
++  if (css.empty() && zaps.empty()) {
++    return;
++  }
++  std::string script = "(()=>{";
++  if (!css.empty()) {
++    script += "let s=document.getElementById('aqura-boost-style');"
++              "if(!s){s=document.createElement('style');"
++              "s.id='aqura-boost-style';"
++              "(document.head||document.documentElement).appendChild(s);}"
++              "s.textContent=" +
++              JsonEscape(css) + ";";
++  }
++  if (!zaps.empty()) {
++    script += "for(const sel of [";
++    for (size_t i = 0; i < zaps.size(); ++i) {
++      if (i != 0) {
++        script += ",";
++      }
++      script += JsonEscape(zaps[i]);
++    }
++    script += "]){try{document.querySelectorAll(sel)"
++              ".forEach(e=>e.remove());}catch(err){}}";
++  }
++  script += "})();";
++  render_frame_host->ExecuteJavaScriptInIsolatedWorld(
++      base::UTF8ToUTF16(script),
++      content::RenderFrameHost::JavaScriptResultCallback(), kBoostsWorldId);
++}
++
++constexpr char kZapScript[] = R"JS((()=>{
++  if (window.__aquraZapActive) return;
++  window.__aquraZapActive = true;
++  const style = document.createElement('style');
++  style.id = 'aqura-zap-highlight';
++  style.textContent = '.aqura-zap-target{outline:2px solid #e33!important;outline-offset:-2px}';
++  (document.head || document.documentElement).appendChild(style);
++  let current = null;
++  function selectorFor(el) {
++    const parts = [];
++    while (el && el.nodeType === 1) {
++      let part = el.tagName.toLowerCase();
++      if (el.id) {
++        part += '#' + CSS.escape(el.id);
++        parts.unshift(part);
++        break;
++      }
++      const parent = el.parentElement;
++      if (!parent) { parts.unshift(part); break; }
++      const sameTag = Array.prototype.filter.call(
++          parent.children, c => c.tagName === el.tagName);
++      if (sameTag.length > 1) {
++        part += ':nth-of-type(' + (sameTag.indexOf(el) + 1) + ')';
++      }
++      parts.unshift(part);
++      el = parent;
++      if (el.tagName.toLowerCase() === 'html') break;
++    }
++    return parts.join(' > ');
++  }
++  function cleanup() {
++    if (current && current.classList) {
++      current.classList.remove('aqura-zap-target');
++    }
++    current = null;
++    style.remove();
++    window.__aquraZapActive = false;
++    document.removeEventListener('mouseover', onHover, true);
++    document.removeEventListener('click', onClick, true);
++    document.removeEventListener('keydown', onKey, true);
++  }
++  function onHover(e) {
++    if (current && current !== e.target && current.classList) {
++      current.classList.remove('aqura-zap-target');
++    }
++    current = e.target;
++    if (current && current.classList) {
++      current.classList.add('aqura-zap-target');
++    }
++  }
++  function onClick(e) {
++    e.preventDefault();
++    e.stopPropagation();
++    const target = current || e.target;
++    if (!target || !target.tagName ||
++        target === document.documentElement || target === document.body) {
++      cleanup();
++      return;
++    }
++    const selector = selectorFor(target);
++    try {
++      const key = '__aqura_zaps__';
++      const prev = localStorage.getItem(key);
++      localStorage.setItem(key, prev ? prev + '\n' + selector : selector);
++    } catch (err) {}
++    target.remove();
++    cleanup();
++  }
++  function onKey(e) {
++    if (e.key === 'Escape') cleanup();
++  }
++  document.addEventListener('mouseover', onHover, true);
++  document.addEventListener('click', onClick, true);
++  document.addEventListener('keydown', onKey, true);
++})();)JS";
++
++// Minimal CSS editor window for one site's Boost. Plain frameless Widget
++// (like GlancePanel); closes unsaved on click-outside.
++class BoostsEditor : public views::WidgetObserver,
++                     public content::WebContentsObserver {
++ public:
++  BoostsEditor(views::View* anchor_view,
++               content::WebContents* contents,
++               Profile* profile)
++      : content::WebContentsObserver(contents),
++        anchor_widget_(anchor_view ? anchor_view->GetWidget() : nullptr),
++        profile_(profile) {
++    const GURL url = contents->GetLastCommittedURL();
++    host_ = url.host();
++    if (host_.empty()) {
++      host_ = contents->GetVisibleURL().host();
++    }
++  }
++
++  BoostsEditor(const BoostsEditor&) = delete;
++  BoostsEditor& operator=(const BoostsEditor&) = delete;
++  ~BoostsEditor() override = default;
++
++  void Show() {
++    if (!anchor_widget_ || host_.empty()) {
++      delete this;
++      return;
++    }
++    widget_ = std::make_unique<views::Widget>();
++    views::Widget::InitParams params(
++        views::Widget::InitParams::Ownership::CLIENT_OWNS_WIDGET,
++        views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
++    const gfx::Rect anchor_bounds = anchor_widget_->GetWindowBounds();
++    const int width = 640;
++    const int height = 540;
++    params.bounds = gfx::Rect(
++        anchor_bounds.x() + (anchor_bounds.width() - width) / 2,
++        anchor_bounds.y() + (anchor_bounds.height() - height) / 2, width,
++        height);
++    params.name = "BoostsEditor";
++    widget_->Init(std::move(params));
++
++    auto* contents_view = widget_->SetContentsView(std::make_unique<views::View>());
++    contents_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kVertical, gfx::Insets(12), 8));
++    contents_view->AddChildView(std::make_unique<views::Label>(
++        u"Boost CSS for " + base::UTF8ToUTF16(host_)));
++    auto* text_field = contents_view->AddChildView(
++        std::make_unique<views::TextField>());
++    text_field_ = text_field;
++    text_field_->SetTextInputType(ui::TEXT_INPUT_TYPE_TEXT_AREA);
++    text_field_->SetPlaceholderText(u"/* CSS applied to this site */");
++    text_field_->SetText(
++        base::UTF8ToUTF16(GetBoostCss(profile_, host_)));
++    text_field_->SetPreferredSize({616, 340});
++    contents_view->AddChildView(std::make_unique<views::MdTextButton>(
++        base::BindRepeating(&BoostsEditor::OnSaveClicked,
++                            base::Unretained(this)),
++        u"Save Boost"));
++    contents_view->AddChildView(std::make_unique<views::MdTextButton>(
++        base::BindRepeating(&BoostsEditor::OnCancelClicked,
++                            base::Unretained(this)),
++        u"Cancel"));
++
++    widget_->AddObserver(this);
++    anchor_widget_->AddObserver(this);
++    widget_->Show();
++    widget_->Activate();
++    text_field_->RequestFocus();
++  }
++
++ private:
++  void OnSaveClicked(views::Button* sender) {
++    if (profile_ && text_field_) {
++      SetBoostCss(profile_, host_,
++                  base::UTF16ToUTF8(text_field_->GetText()));
++      if (web_contents()) {
++        InjectBoosts(web_contents()->GetPrimaryMainFrame(), profile_,
++                     web_contents()->GetLastCommittedURL());
++      }
++    }
++    Close();
++  }
++
++  void OnCancelClicked(views::Button* sender) {
++    Close();
++  }
++
++  void Close() {
++    Observe(nullptr);
++    if (widget_) {
++      widget_->RemoveObserver(this);
++    }
++    if (anchor_widget_) {
++      anchor_widget_->RemoveObserver(this);
++      anchor_widget_ = nullptr;
++    }
++    widget_.reset();
++    delete this;
++  }
++
++  // views::WidgetObserver:
++  void OnWidgetDestroying(views::Widget* widget) override {
++    if (widget == widget_.get()) {
++      Observe(nullptr);
++      if (anchor_widget_) {
++        anchor_widget_->RemoveObserver(this);
++        anchor_widget_ = nullptr;
++      }
++      widget_.release();
++      delete this;
++    } else if (widget == anchor_widget_) {
++      Close();
++    }
++  }
++
++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
++    if (widget == widget_.get() && !active) {
++      Close();
++    }
++  }
++
++  // content::WebContentsObserver:
++  void WebContentsDestroyed() override {
++    Close();
++  }
++
++  std::unique_ptr<views::Widget> widget_;
++  raw_ptr<views::Widget> anchor_widget_ = nullptr;
++  raw_ptr<views::TextField> text_field_ = nullptr;
++  raw_ptr<Profile> profile_ = nullptr;
++  std::string host_;
++};
++
++}  // namespace
++
++// static
++void BoostsObserver::Create(content::WebContents* contents) {
++  if (contents) {
++    new BoostsObserver(contents);
++  }
++}
++
++BoostsObserver::BoostsObserver(content::WebContents* contents)
++    : content::WebContentsObserver(contents) {}
++
++BoostsObserver::~BoostsObserver() = default;
++
++void BoostsObserver::DidFinishLoad(content::RenderFrameHost* render_frame_host,
++                                   const GURL& validated_url) {
++  if (render_frame_host->GetParent() || !validated_url.is_valid() ||
++      validated_url.host().empty() ||
++      validated_url.scheme() == "chrome" ||
++      validated_url.scheme() == "chrome-search") {
++    return;
++  }
++  Profile* profile = GetProfile(web_contents());
++  if (!profile) {
++    return;
++  }
++  ApplyBoosts(render_frame_host, validated_url);
++  MigratePendingZaps(render_frame_host, validated_url);
++}
++
++void BoostsObserver::WebContentsDestroyed() {
++  delete this;
++}
++
++void BoostsObserver::ApplyBoosts(content::RenderFrameHost* render_frame_host,
++                                 const GURL& url) {
++  InjectBoosts(render_frame_host, GetProfile(web_contents()), url);
++}
++
++void BoostsObserver::MigratePendingZaps(
++    content::RenderFrameHost* render_frame_host,
++    const GURL& url) {
++  const std::string script =
++      "localStorage.getItem('" + std::string(kPendingZapsKey) + "')";
++  render_frame_host->ExecuteJavaScriptInIsolatedWorld(
++      base::UTF8ToUTF16(script),
++      base::BindOnce(&BoostsObserver::OnPendingZapsRead,
++                     base::Unretained(this)),
++      kBoostsWorldId);
++}
++
++void BoostsObserver::OnPendingZapsRead(base::Value value) {
++  if (!web_contents() || !value.is_string()) {
++    return;
++  }
++  const std::string& joined = value.GetString();
++  if (joined.empty()) {
++    return;
++  }
++  std::vector<std::string> selectors;
++  size_t start = 0;
++  while (start <= joined.size()) {
++    const size_t nl = joined.find('\n', start);
++    std::string line = joined.substr(
++        start, nl == std::string::npos ? std::string::npos : nl - start);
++    if (!line.empty() && line.back() == '\r') {
++      line.pop_back();
++    }
++    if (!line.empty()) {
++      selectors.push_back(line);
++    }
++    if (nl == std::string::npos) {
++      break;
++    }
++    start = nl + 1;
++  }
++  Profile* profile = GetProfile(web_contents());
++  const std::string host = web_contents()->GetLastCommittedURL().host();
++  AddZapSelectors(profile, host, selectors);
++  if (auto* rfh = web_contents()->GetPrimaryMainFrame()) {
++    rfh->ExecuteJavaScriptInIsolatedWorld(
++        base::UTF8ToUTF16("localStorage.removeItem('" +
++                          std::string(kPendingZapsKey) + "')"),
++        content::RenderFrameHost::JavaScriptResultCallback(),
++        kBoostsWorldId);
++    InjectBoosts(rfh, profile, web_contents()->GetLastCommittedURL());
++  }
++}
++
++namespace boosts {
++
++void ZapElement(content::WebContents* contents) {
++  if (!contents || !contents->GetPrimaryMainFrame()) {
++    return;
++  }
++  contents->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
++      base::UTF8ToUTF16(kZapScript),
++      content::RenderFrameHost::JavaScriptResultCallback(), kBoostsWorldId);
++}
++
++void ShowEditor(views::View* anchor_view,
++                content::WebContents* contents,
++                Profile* profile) {
++  if (!anchor_view || !contents || !profile) {
++    return;
++  }
++  auto* editor = new BoostsEditor(anchor_view, contents, profile);
++  editor->Show();
++}
++
++}  // namespace boosts

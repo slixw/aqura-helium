@@ -18,6 +18,15 @@ Zen is Firefox/XUL, this is Chromium/C++ — so they are reimplemented:
 - [ ] Vertical tabs + tab groups/workspaces (side panel, C++)
 - [ ] Compact mode (auto-hide side tab strip)
 - [ ] Split view (two web contents in one window)
+- [x] Boosts (Arc/Zen-style): `patches/helium/ui/add-boosts.patch` adds
+      per-site custom CSS with an editor (page context menu ->
+      "Edit site Boost...") and a Zapper ("Zap element": hover to
+      highlight, click to delete that component; the selector is
+      re-applied on every visit to the site). Stored per host in the
+      `aqura.boosts` pref; injected via isolated-world scripts on page
+      load. Zap selections travel via localStorage and are migrated
+      into the pref on the next load. Patch chain (glance -> boosts)
+      verified against Chromium 159 sources; not yet compiled (CI).
 - [ ] Folders, essentials/pinned tabs, quick-info popovers
 - [x] Glance peek preview: `patches/helium/ui/add-glance.patch` adds
       "Open in Glance" to the link context menu and a floating
