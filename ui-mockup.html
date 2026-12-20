@@ -1,565 +1,626 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="system">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Aqura — Glance & Boosts UI preview</title>
-<style>
-  :root {
-    --accent: #2563eb;
-    --card: #fcfcfe;
-    --card-text: #1a1a1e;
-    --muted: #6b6f76;
-    --field-bg: #ffffff;
-    --border: rgba(0, 0, 0, .09);
-    --page-bg: #eef0f3;
-    color-scheme: light;
-  }
-  :root[data-theme="dark"] {
-    --card: #171717;
-    --card-text: #f2f2f5;
-    --muted: #9a9da3;
-    --field-bg: #262626;
-    --border: rgba(255, 255, 255, .12);
-    --page-bg: #101012;
-    color-scheme: dark;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root[data-theme="system"] {
-      --card: #171717;
-      --card-text: #f2f2f5;
-      --muted: #9a9da3;
-      --field-bg: #262626;
-      --border: rgba(255, 255, 255, .12);
-      --page-bg: #101012;
-      color-scheme: dark;
-    }
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    background: var(--page-bg);
-    color: var(--card-text);
-  }
-  .topbar {
-    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-    padding: 12px 20px;
-  }
-  .topbar h1 { font-size: 15px; margin: 0; font-weight: 650; }
-  .topbar .spacer { flex: 1; }
-  .segmented {
-    display: inline-flex; background: var(--card); border: 1px solid var(--border);
-    border-radius: 999px; padding: 3px; gap: 2px;
-  }
-  .segmented button {
-    border: 0; background: transparent; color: var(--muted); cursor: pointer;
-    font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 999px;
-  }
-  .segmented button[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--accent) 18%, var(--card));
-    color: var(--card-text); font-weight: 600;
-  }
-  .swatches { display: inline-flex; gap: 6px; align-items: center; }
-  .swatch {
-    width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent;
-    cursor: pointer; padding: 0;
-  }
-  .swatch[aria-pressed="true"] { border-color: var(--card-text); }
-  .open-glance {
-    background: var(--accent); color: #fff; border: 0; cursor: pointer;
-    font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 999px;
-  }
-  .stage {
-    display: flex; gap: 20px; align-items: flex-start;
-    padding: 4px 20px 20px; flex-wrap: wrap;
-  }
-  /* ---------- fake browser window ---------- */
-  .browser-mock {
-    position: relative; flex: 1 1 640px; min-width: 340px;
-    background: var(--card); border: 1px solid var(--border);
-    border-radius: 16px; overflow: hidden;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, .14);
-  }
-  .tabstrip {
-    display: flex; gap: 6px; align-items: center;
-    padding: 8px 12px 0; color: var(--muted); font-size: 12px;
-  }
-  .tab {
-    background: var(--field-bg); border: 1px solid var(--border);
-    padding: 6px 14px; border-radius: 10px 10px 0 0; max-width: 220px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .addressbar {
-    margin: 0 12px 10px; padding: 7px 14px; border-radius: 999px;
-    background: var(--field-bg); border: 1px solid var(--border);
-    color: var(--muted); font-size: 13px;
-  }
-  .page-wrap { padding: 8px 28px 90px; max-width: 720px; margin: 0 auto; }
-  .page-wrap h1 { font-size: 26px; line-height: 1.2; margin: 10px 0 12px; }
-  .page-wrap p { color: var(--muted); margin: 0 0 14px; }
-  .mock-link { color: var(--accent); font-weight: 600; cursor: pointer; text-decoration: none; }
-  .mock-link:hover { text-decoration: underline; }
-  .ad {
-    background: linear-gradient(120deg, #f59e0b, #ef4444); color: #fff;
-    border-radius: 12px; padding: 16px; margin: 16px 0; font-weight: 650;
-  }
-  .hero {
-    height: 140px; border-radius: 12px; margin: 16px 0;
-    background: linear-gradient(120deg, #2563eb, #7c3aed, #db2777);
-  }
-  .widget {
-    border: 1px solid var(--border); border-radius: 12px; padding: 14px;
-    margin: 16px 0; background: var(--field-bg);
-  }
-  .widget b { display: block; margin-bottom: 4px; }
-  .aqura-zapped { display: none !important; }
-  .aqura-zap-target {
-    outline: 2px solid #ff3b30 !important; outline-offset: -2px;
-    background-color: rgba(255, 59, 48, .08) !important;
-  }
-  .aqura-focus-target {
-    outline: 2px solid #3b82f6 !important; outline-offset: -2px;
-    background-color: rgba(59, 130, 246, .08) !important;
-  }
-  .page-wrap.focus-mode { display: flex; flex-direction: column; align-items: center; }
-  .page-wrap.focus-mode > *:not(:has(.aqura-focused)) { display: none !important; }
-  .page-wrap.focus-mode > *:has(.aqura-focused) { display: contents; }
-  .aqura-focused { width: 100%; max-width: 70%; }
-  body.zapping .page-wrap, body.zapping .page-wrap * { cursor: crosshair !important; }
-
-  /* ---------- zap bar (Zen-style bottom strip) ---------- */
-  .zapbar {
-    position: absolute; left: 0; right: 0; bottom: 0; z-index: 30;
-    display: flex; align-items: center; gap: 8px; padding: 10px;
-    background: rgba(28, 28, 30, .96); border-top: 1px solid rgba(255, 255, 255, .14);
-    color: #fff; font-size: 13px;
-  }
-  .zapbar[hidden] { display: none; }
-  .zapbar button {
-    height: 30px; padding: 0 12px; border: 0; border-radius: 8px; cursor: pointer;
-    background: linear-gradient(0deg, #afafaf, #e5e5e5); color: #222;
-    font: 700 13px system-ui, sans-serif;
-  }
-  .zapbar button.active { background: #262626; color: #fff; }
-  .zapbar .helper { flex: 1 1 auto; text-align: center; opacity: .8; }
-  .zapbar .chips {
-    display: flex; flex: 1 1 auto; align-items: center; gap: 6px;
-    min-width: 0; overflow-x: auto; white-space: nowrap;
-  }
-  .chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    background: rgba(255, 255, 255, .14); border-radius: 8px;
-    padding: 4px 6px 4px 10px; font-size: 12px;
-  }
-  .chip button {
-    height: 24px; min-width: 24px; padding: 0; font-size: 13px; line-height: 1;
-  }
-
-  /* ---------- glance card ---------- */
-  .glance-backdrop {
-    position: absolute; inset: 0; z-index: 40; background: rgba(0, 0, 0, .36);
-  }
-  .glance-backdrop[hidden] { display: none; }
-  .glance-card {
-    position: absolute; z-index: 50;
-    left: 50%; top: 12px; transform: translateX(-50%);
-    width: min(80%, 880px); height: calc(100% - 24px);
-    background: color-mix(in srgb, var(--card) 88%, transparent);
-    backdrop-filter: blur(18px) saturate(1.4);
-    -webkit-backdrop-filter: blur(18px) saturate(1.4);
-    border-radius: 20px; corner-shape: superellipse(4);
-    box-shadow:
-      inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent),
-      0 2px 6px rgba(0, 0, 0, .08), 0 12px 32px rgba(0, 0, 0, .16),
-      0 32px 80px rgba(0, 0, 0, .18);
-    display: flex; flex-direction: column; padding: 10px;
-    color: var(--card-text);
-  }
-  .glance-card[hidden] { display: none; }
-  .glance-card.opening { animation: glance-in .4s cubic-bezier(.22, 1, .36, 1); }
-  .glance-card.closing { animation: glance-out .15s ease-in-out forwards; }
-  @keyframes glance-in {
-    from { opacity: 0; transform: translateX(-50%) translateY(30px) scale(.35); }
-    60% { opacity: 1; }
-    to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-  }
-  @keyframes glance-out { to { opacity: 0; transform: translateX(-50%) scale(.97); } }
-  .glance-head {
-    display: flex; align-items: center; gap: 8px; padding: 2px 4px 10px;
-  }
-  .glance-head .title {
-    flex: 1; min-width: 0; font-weight: 600; font-size: 13px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .glance-head button {
-    border: 0; cursor: pointer; font: inherit; font-size: 13px; height: 30px;
-    padding: 0 12px; border-radius: 999px; color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-  }
-  .glance-head .close {
-    width: 30px; height: 30px; padding: 0; border-radius: 50%; font-size: 15px;
-    color: var(--muted); background: color-mix(in srgb, var(--card-text) 8%, transparent);
-  }
-  .glance-body {
-    flex: 1; overflow: hidden; border-radius: 14px; background: var(--card);
-    border: 1px solid var(--border); padding: 22px 28px;
-  }
-  .glance-body h2 { margin: 0 0 10px; font-size: 22px; }
-  .glance-body p { color: var(--muted); }
-  .glance-body .hero { height: 120px; }
-
-  /* ---------- boosts editor card ---------- */
-  .editor-card {
-    flex: 0 1 380px; min-width: 320px;
-    background: color-mix(in srgb, var(--card) 88%, transparent);
-    backdrop-filter: blur(18px) saturate(1.4);
-    -webkit-backdrop-filter: blur(18px) saturate(1.4);
-    border-radius: 16px; corner-shape: superellipse(4);
-    box-shadow:
-      inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent),
-      0 2px 6px rgba(0, 0, 0, .08), 0 12px 32px rgba(0, 0, 0, .16),
-      0 32px 80px rgba(0, 0, 0, .18);
-    padding: 20px; color: var(--card-text);
-    display: flex; flex-direction: column; gap: 10px;
-    animation: editor-in .18s ease-out;
-  }
-  @keyframes editor-in { from { opacity: 0; transform: scale(.94); } }
-  .editor-card h2 { margin: 0; font-size: 16px; }
-  .editor-card .sub { color: var(--muted); font-size: 13px; margin-top: -6px; }
-  .editor-card .section-label { font-weight: 600; font-size: 13px; margin-top: 8px; }
-  .editor-card textarea {
-    width: 100%; min-height: 110px; resize: vertical;
-    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
-    background: var(--field-bg); color: var(--card-text);
-    border: 1px solid var(--border); border-radius: 8px; padding: 10px;
-  }
-  .slider-row { display: flex; align-items: center; gap: 10px; }
-  .slider-row label { width: 86px; font-size: 13px; color: var(--muted); }
-  .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
-  .slider-row output { width: 44px; text-align: right; font-size: 12px; color: var(--muted); }
-  .color-preview {
-    height: 54px; border-radius: 10px; border: 1px solid var(--border);
-    background: conic-gradient(#2563eb, #7c3aed, #db2777, #ea580c, #059669, #2563eb);
-  }
-  .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-  .check-row input { accent-color: var(--accent); width: 16px; height: 16px; }
-  .component-row {
-    display: flex; align-items: center; gap: 8px; font-size: 12px;
-    background: var(--field-bg); border: 1px solid var(--border);
-    border-radius: 8px; padding: 6px 8px 6px 12px;
-  }
-  .component-row .sel {
-    flex: 1; min-width: 0; white-space: nowrap; overflow: hidden;
-    text-overflow: ellipsis; font-family: ui-monospace, Menlo, monospace;
-  }
-  .mini-btn {
-    border: 1px solid var(--border); background: var(--field-bg); color: var(--card-text);
-    border-radius: 8px; font: inherit; font-size: 12px; padding: 5px 10px; cursor: pointer;
-  }
-  .hint { color: var(--muted); font-size: 12px; }
-  .editor-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-  .editor-actions .spacer { flex: 1; }
-  .editor-actions button {
-    height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border);
-    background: var(--field-bg); color: var(--card-text); font: inherit; cursor: pointer;
-  }
-  .editor-actions .save {
-    background: var(--accent); color: #fff; border-color: transparent; font-weight: 600;
-  }
-  .note { padding: 0 20px 20px; color: var(--muted); font-size: 13px; max-width: 900px; }
-  @media (prefers-reduced-motion: reduce) {
-    .glance-card.opening, .glance-card.closing, .editor-card { animation: none; }
-  }
-</style>
-</head>
-<body>
-<header class="topbar">
-  <h1>Aqura — Glance &amp; Boosts UI preview</h1>
-  <div class="spacer"></div>
-  <span>Theme</span>
-  <div class="segmented" id="themeMode">
-    <button data-mode="system" aria-pressed="true">System</button>
-    <button data-mode="light" aria-pressed="false">Light</button>
-    <button data-mode="dark" aria-pressed="false">Dark</button>
-  </div>
-  <div class="swatches" id="accentSwatches">
-    <button class="swatch" data-accent="#2563eb" style="background:#2563eb" aria-pressed="true" title="Blue"></button>
-    <button class="swatch" data-accent="#7c3aed" style="background:#7c3aed" aria-pressed="false" title="Violet"></button>
-    <button class="swatch" data-accent="#db2777" style="background:#db2777" aria-pressed="false" title="Pink"></button>
-    <button class="swatch" data-accent="#ea580c" style="background:#ea580c" aria-pressed="false" title="Orange"></button>
-    <button class="swatch" data-accent="#059669" style="background:#059669" aria-pressed="false" title="Green"></button>
-    <button class="swatch" data-accent="none" style="background:transparent;border-color:var(--muted)" aria-pressed="false" title="None" aria-label="None">∅</button>
-  </div>
-  <button class="open-glance" id="openGlanceBtn">Open Glance</button>
-</header>
-
-<main class="stage">
-  <section class="browser-mock" aria-label="Mock browser window">
-    <div class="tabstrip"><span class="tab">Example article — Aqura Browser</span><span>+</span></div>
-    <div class="addressbar">example.com/article</div>
-    <div class="page-wrap" id="mockpage">
-      <h1>Designing a calmer browser</h1>
-      <p>The best interfaces stay out of the way until summoned. Peek at a
-        link without losing your place, then return — that is the whole idea
-        of Glance. <a class="mock-link" id="readMore" href="#" >Read the full story</a></p>
-      <div class="hero" id="heroImg"></div>
-      <div class="ad" id="adCard">Sponsored — this is the kind of block readers zap</div>
-      <p>Boosts let you restyle a site or delete its clutter, per site, forever.
-        Focus mode goes further: keep only the one thing you came for.</p>
-      <div class="widget" id="sidebarWidget"><b>Sidebar widget</b>Related stories you may also zap.</div>
-      <p>Try it below: open <b>Zap element</b> in the Boosts card, then click
-        the ad to delete it. Switch the bar to <b>Focus</b> and click a
-        paragraph to spotlight it.</p>
-    </div>
-
-    <div class="zapbar" id="zapbar" hidden>
-      <button id="zapModeBtn">Zap</button>
-      <button id="focusModeBtn">Focus</button>
-      <span class="helper" id="zapHelper">Click an element to zap it</span>
-      <span class="chips" id="zapChips"></span>
-      <button id="zapDone">Done</button>
-    </div>
-
-    <div class="glance-backdrop" id="glanceBackdrop" hidden></div>
-    <div class="glance-card" id="glanceCard" hidden role="dialog" aria-label="Glance preview">
-      <div class="glance-head">
-        <span class="title" id="glanceTitle">The full story — example.com</span>
-        <button id="glanceOpenTab">Open in tab</button>
-        <button class="close" id="glanceClose" aria-label="Close Glance">×</button>
-      </div>
-      <div class="glance-body">
-        <h2>The full story, peeking</h2>
-        <div class="hero"></div>
-        <p>This is the peeked page inside the Glance card — squircle corners,
-          mica-tinted translucent surface, layered shadow, themed by the
-          controls above. In the real browser this is a live WebContents.</p>
-        <p>Close with ×, the backdrop, or Esc. “Open in tab” splits the peek
-          into a real tab, exactly like Zen.</p>
-      </div>
-    </div>
-  </section>
-
-  <aside class="editor-card" aria-label="Boosts editor preview">
-    <h2>Boosts</h2>
-    <div class="sub">example.com</div>
-
-    <div class="section-label">Custom CSS</div>
-    <textarea id="cssField" spellcheck="false">/* Applies only to example.com */
-h1 { letter-spacing: -0.02em; }</textarea>
-
-    <div class="section-label">Magic color</div>
-    <div class="color-preview" id="colorPreview"></div>
-    <div class="slider-row"><label>Hue</label><input type="range" id="hue" min="0" max="360" step="5" value="0"><output id="hueVal">0°</output></div>
-    <div class="slider-row"><label>Saturation</label><input type="range" id="sat" min="0" max="200" step="5" value="100"><output id="satVal">100%</output></div>
-    <div class="slider-row"><label>Brightness</label><input type="range" id="bright" min="20" max="180" step="5" value="100"><output id="brightVal">100%</output></div>
-    <div class="slider-row"><label>Contrast</label><input type="range" id="contrast" min="20" max="180" step="5" value="100"><output id="contrastVal">100%</output></div>
-    <label class="check-row"><input type="checkbox" id="invert"> Smart invert</label>
-
-    <div class="section-label">Deleted components</div>
-    <div class="component-row"><span class="sel">#adCard</span><button class="mini-btn" data-restore="#adCard">Restore</button></div>
-    <div class="section-label">Focused components</div>
-    <div class="component-row"><span class="sel">article &gt; p:nth-of-type(2)</span><button class="mini-btn" data-restore-focus="p2">Restore</button></div>
-    <div class="hint">Magic color applies on reload. Restored components return instantly.</div>
-
-    <div class="editor-actions">
-      <button id="zapFromEditor">Zap element</button>
-      <span class="spacer"></span>
-      <button id="cancelBtn">Cancel</button>
-      <button class="save" id="saveBtn">Save Boost</button>
-    </div>
-  </aside>
-</main>
-<p class="note">Visual mockup only — same tokens, radii, and interactions as the
-native Chromium implementation, rendered in plain HTML. The real Glance/Boosts
-live in the browser binary (CI compile still pending the mojom-traits fix).</p>
-
+<title>Aqura</title>
 <script>
-(() => {
-  const root = document.documentElement;
-
-  // Theme mode + accent (mirrors aqura.theme.mode / aqura.theme.accent prefs)
-  document.getElementById('themeMode').addEventListener('click', e => {
-    const btn = e.target.closest('[data-mode]');
-    if (!btn) return;
-    root.dataset.theme = btn.dataset.mode;
-    document.querySelectorAll('#themeMode button').forEach(b =>
-      b.setAttribute('aria-pressed', String(b === btn)));
-  });
-  document.getElementById('accentSwatches').addEventListener('click', e => {
-    const btn = e.target.closest('[data-accent]');
-    if (!btn) return;
-    if (btn.dataset.accent !== 'none') root.style.setProperty('--accent', btn.dataset.accent);
-    document.querySelectorAll('#accentSwatches .swatch').forEach(b =>
-      b.setAttribute('aria-pressed', String(b === btn)));
-  });
-
-  // Glance open/close with arc-in + fade-out
-  const card = document.getElementById('glanceCard');
-  const backdrop = document.getElementById('glanceBackdrop');
-  function openGlance() {
-    backdrop.hidden = false;
-    card.hidden = false;
-    card.classList.remove('closing');
-    card.classList.add('opening');
-    card.addEventListener('animationend', () => card.classList.remove('opening'), { once: true });
-  }
-  function closeGlance() {
-    if (card.hidden) return;
-    card.classList.add('closing');
-    setTimeout(() => { card.hidden = true; backdrop.hidden = true; card.classList.remove('closing'); }, 150);
-  }
-  document.getElementById('openGlanceBtn').addEventListener('click', openGlance);
-  document.getElementById('readMore').addEventListener('click', e => { e.preventDefault(); openGlance(); });
-  document.getElementById('glanceClose').addEventListener('click', closeGlance);
-  backdrop.addEventListener('click', closeGlance);
-  document.getElementById('glanceOpenTab').addEventListener('click', () => {
-    closeGlance();
-    const t = document.querySelector('.tab');
-    if (t) t.textContent = 'The full story — example.com';
-  });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !card.hidden) closeGlance(); });
-
-  // Magic color preview (demonstrates the paint filter effect)
-  const preview = document.getElementById('colorPreview');
-  const sliders = {
-    hue: [document.getElementById('hue'), document.getElementById('hueVal'), v => v + '°'],
-    sat: [document.getElementById('sat'), document.getElementById('satVal'), v => v + '%'],
-    bright: [document.getElementById('bright'), document.getElementById('brightVal'), v => v + '%'],
-    contrast: [document.getElementById('contrast'), document.getElementById('contrastVal'), v => v + '%'],
-  };
-  const invert = document.getElementById('invert');
-  function applyColorPreview() {
-    for (const [, [input, out, fmt]] of Object.entries(sliders)) out.textContent = fmt(input.value);
-    preview.style.filter =
-      `hue-rotate(${sliders.hue[0].value}deg) saturate(${sliders.sat[0].value}%) ` +
-      `brightness(${sliders.bright[0].value}%) contrast(${sliders.contrast[0].value}%)` +
-      (invert.checked ? ' invert(1)' : '');
-  }
-  for (const [input] of Object.values(sliders)) input.addEventListener('input', applyColorPreview);
-  invert.addEventListener('change', applyColorPreview);
-  applyColorPreview();
-
-  // Editor save feedback (mock)
-  const saveBtn = document.getElementById('saveBtn');
-  saveBtn.addEventListener('click', () => {
-    const original = saveBtn.textContent;
-    saveBtn.textContent = 'Saved';
-    setTimeout(() => { saveBtn.textContent = original; }, 1200);
-  });
-  document.getElementById('cancelBtn').addEventListener('click', () => {
-    saveBtn.textContent = 'Save Boost';
-  });
-
-  // Restore buttons remove their rows
-  document.querySelectorAll('[data-restore]').forEach(btn =>
-    btn.addEventListener('click', () => {
-      btn.closest('.component-row')?.remove();
-      const el = document.querySelector(btn.dataset.restore);
-      if (el) el.classList.remove('aqura-zapped');
-    }));
-  document.querySelectorAll('[data-restore-focus]').forEach(btn =>
-    btn.addEventListener('click', () => {
-      btn.closest('.component-row')?.remove();
-      document.getElementById('mockpage').classList.remove('focus-mode');
-      document.querySelectorAll('.aqura-focused').forEach(el => el.classList.remove('aqura-focused'));
-    }));
-
-  // Zap / Focus interaction on the mock page
-  const mockpage = document.getElementById('mockpage');
-  const zapbar = document.getElementById('zapbar');
-  const helper = document.getElementById('zapHelper');
-  const chips = document.getElementById('zapChips');
-  const zapBtn = document.getElementById('zapModeBtn');
-  const focusBtn = document.getElementById('focusModeBtn');
-  let mode = 'zap';
-  let current = null;
-  const entries = [];
-
-  function setMode(m) {
-    mode = m;
-    zapBtn.classList.toggle('active', m === 'zap');
-    focusBtn.classList.toggle('active', m === 'focus');
-    clearHighlight();
-    helper.textContent = m === 'zap' ? 'Click an element to zap it' : 'Click an element to focus it';
-  }
-  function clearHighlight() {
-    if (current) current.classList.remove('aqura-zap-target', 'aqura-focus-target');
-    current = null;
-  }
-  function startZap() {
-    zapbar.hidden = false;
-    document.body.classList.add('zapping');
-    setMode('zap');
-  }
-  function endZap() {
-    zapbar.hidden = true;
-    document.body.classList.remove('zapping');
-    clearHighlight();
-  }
-  document.getElementById('zapFromEditor').addEventListener('click', startZap);
-  document.getElementById('zapDone').addEventListener('click', endZap);
-  zapBtn.addEventListener('click', () => setMode('zap'));
-  focusBtn.addEventListener('click', () => setMode('focus'));
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !zapbar.hidden) endZap(); });
-
-  function labelFor(el) {
-    let label = el.tagName.toLowerCase();
-    if (el.id) label += '#' + el.id;
-    return label;
-  }
-  function applyFocusPreview() {
-    const focused = entries.filter(e => e.kind === 'focus').map(e => e.el);
-    mockpage.classList.toggle('focus-mode', focused.length > 0);
-    document.querySelectorAll('.aqura-focused').forEach(el => el.classList.remove('aqura-focused'));
-    focused.forEach(el => el.classList.add('aqura-focused'));
-  }
-  function addChip(entry) {
-    const chip = document.createElement('span');
-    chip.className = 'chip';
-    const text = document.createElement('span');
-    text.textContent = entry.label;
-    const btn = document.createElement('button');
-    btn.textContent = '×';
-    btn.title = entry.kind === 'zap' ? 'Restore element' : 'Unfocus element';
-    btn.addEventListener('click', () => {
-      if (entry.kind === 'zap') entry.el.classList.remove('aqura-zapped');
-      chip.remove();
-      const i = entries.indexOf(entry);
-      if (i >= 0) entries.splice(i, 1);
-      applyFocusPreview();
-      if (!entries.length) helper.textContent = mode === 'zap'
-        ? 'Click an element to zap it' : 'Click an element to focus it';
-    });
-    chip.append(text, btn);
-    chips.appendChild(chip);
-  }
-  mockpage.addEventListener('mouseover', e => {
-    if (zapbar.hidden || zapbar.contains(e.target)) return;
-    if (current && current !== e.target) clearHighlight();
-    current = e.target;
-    current.classList.add(mode === 'zap' ? 'aqura-zap-target' : 'aqura-focus-target');
-    helper.textContent = (mode === 'zap' ? 'Zap: ' : 'Focus: ') + labelFor(current) +
-      (mode === 'zap' ? ' — click to delete' : ' — click to focus');
-  });
-  mockpage.addEventListener('click', e => {
-    if (zapbar.hidden || zapbar.contains(e.target)) return;
-    e.preventDefault();
-    const target = current || e.target;
-    if (!target || target === mockpage) return;
-    clearHighlight();
-    const entry = { el: target, label: labelFor(target), kind: mode };
-    entries.push(entry);
-    addChip(entry);
-    if (mode === 'zap') {
-      target.classList.add('aqura-zapped');
-      helper.textContent = 'Click an element to zap it';
-    } else {
-      applyFocusPreview();
-      helper.textContent = 'Click an element to focus it';
-    }
-  });
+(function () {
+  try {
+    var s = JSON.parse(localStorage.getItem('aqura-ui-preview') || '{}');
+    var mode = s.themeMode || 'system';
+    var dark = mode === 'dark' || (mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    if (s.accent && s.accent !== 'none') document.documentElement.style.setProperty('--accent', s.accent);
+    else if (s.accent === 'none') document.documentElement.style.setProperty('--accent', dark ? '#a1a1aa' : '#6b7078');
+  } catch (e) {}
 })();
 </script>
+<link rel="stylesheet" href="ui-mockup.css">
+</head>
+<body>
+
+<!-- icon sprite -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 18l-6-6 6-6"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9.5 18l6-6-6-6"/></symbol>
+  <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4.5V9h-4.5"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M11 3.5l1.75 4.75L17.5 10l-4.75 1.75L11 16.5l-1.75-4.75L4.5 10l4.75-1.75L11 3.5z"/><path d="M18.5 14.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z"/></symbol>
+  <symbol id="i-glance" viewBox="0 0 24 24"><path d="M2.5 12S6.2 5.5 12 5.5 21.5 12 21.5 12 17.8 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 4.3 2.2c-.9.6-1.4 1.1-1.4 2.2"/><circle cx="12.2" cy="17" r=".7" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3.5"/><path d="M9 4.5v15"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.2"/><circle cx="8.5" cy="17" r="2.2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4.5 6A2.5 2.5 0 0 1 7 3.5h4V20H7a2.5 2.5 0 0 0-2.5 2V6z"/><path d="M19.5 6A2.5 2.5 0 0 0 17 3.5h-4V20h4a2.5 2.5 0 0 1 2.5 2V6z"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-up-right" viewBox="0 0 24 24"><path d="M7 17L17 7M8.5 7H17v8.5"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13.5a5 5 0 0 0 7.1 0l1.9-1.9a5 5 0 0 0-7.1-7.1L10.8 5.6"/><path d="M14 10.5a5 5 0 0 0-7.1 0L5 12.4a5 5 0 0 0 7.1 7.1l1.1-1.1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2.3 6.2"/><path d="M4 5v5h5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M4 10c2.7-3.6 5.3-3.6 8 0s5.3 3.6 8 0M4 15.5c2.7-3.6 5.3-3.6 8 0s5.3 3.6 8 0"/></symbol>
+</svg>
+
+<div class="app" id="app">
+  <aside class="sidebar" aria-label="Tabs">
+    <div class="sidebar-head">
+      <button class="workspace" type="button" title="Workspace: Personal">
+        <span class="workspace-mark"><svg class="ico" viewBox="0 0 24 24"><use href="#i-wave"/></svg></span>
+        <span class="workspace-name">Personal</span>
+        <svg class="ico ico-sm chev"><use href="#i-chevron"/></svg>
+      </button>
+      <button class="icon-btn sidebar-toggle" id="sidebarToggle" type="button" title="Collapse sidebar" aria-label="Collapse sidebar">
+        <svg class="ico"><use href="#i-sidebar"/></svg>
+      </button>
+    </div>
+
+    <div class="essentials" aria-label="Essentials">
+      <button class="essential" type="button" title="The Slow Web"><span class="favicon fav-slowweb">s</span></button>
+      <button class="essential" type="button" title="Mail"><span class="favicon fav-mail">M</span></button>
+      <button class="essential" type="button" title="Notes"><span class="favicon fav-notes">n</span></button>
+      <button class="essential" type="button" title="Calendar"><span class="favicon fav-cal">18</span></button>
+      <button class="essential add" type="button" title="Add essential"><svg class="ico ico-sm"><use href="#i-plus"/></svg></button>
+    </div>
+    <div class="sep"></div>
+
+    <div class="tabs" id="tabs" role="tablist" aria-label="Open tabs"></div>
+
+    <button class="newtab-btn" id="newTabBtn" type="button" title="New tab">
+      <svg class="ico ico-sm"><use href="#i-plus"/></svg>
+      <span class="newtab-label">New tab</span>
+      <kbd>Ctrl T</kbd>
+    </button>
+
+    <div class="sidebar-foot">
+      <button class="icon-btn aux" type="button" title="History"><svg class="ico"><use href="#i-clock"/></svg></button>
+      <button class="icon-btn aux" type="button" title="Library"><svg class="ico"><use href="#i-book"/></svg></button>
+      <div class="grow"></div>
+      <button class="icon-btn" id="appearanceBtn" type="button" title="Appearance &amp; Glance" aria-label="Appearance and Glance">
+        <svg class="ico"><use href="#i-sliders"/></svg>
+      </button>
+      <div class="profile" title="Mara">M</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="toolbar">
+      <div class="nav-group">
+        <button class="icon-btn" id="backBtn" type="button" title="Back" disabled><svg class="ico"><use href="#i-back"/></svg></button>
+        <button class="icon-btn" id="fwdBtn" type="button" title="Forward" disabled><svg class="ico"><use href="#i-fwd"/></svg></button>
+        <button class="icon-btn" id="reloadBtn" type="button" title="Reload"><svg class="ico"><use href="#i-reload"/></svg></button>
+      </div>
+
+      <div class="urlbar" id="urlbar">
+        <span class="site-icon" id="siteIcon"><svg class="ico ico-sm"><use href="#i-lock"/></svg></span>
+        <span class="url-text" id="urlText"></span>
+        <button class="urlbar-btn boosts-btn" id="boostsBtn" type="button" title="Boosts for this site">
+          <svg class="ico ico-sm"><use href="#i-sparkle"/></svg>
+          <span class="boosts-label">Boost</span>
+          <span class="boost-indicator" id="boostIndicator" hidden></span>
+        </button>
+      </div>
+
+      <div class="toolbar-right">
+        <button class="icon-btn" id="downloadBtn" type="button" title="Downloads"><svg class="ico"><use href="#i-download"/></svg></button>
+        <button class="icon-btn" id="helpBtn" type="button" title="Tips &amp; shortcuts"><svg class="ico"><use href="#i-help"/></svg></button>
+        <button class="icon-btn" id="menuBtn" type="button" title="Menu"><svg class="ico"><use href="#i-dots"/></svg></button>
+        <div class="win-controls" aria-hidden="true">
+          <button class="win-btn" type="button" tabindex="-1" title="Minimize"><svg class="ico"><use href="#i-minus"/></svg></button>
+          <button class="win-btn" type="button" tabindex="-1" title="Maximize"><svg class="ico"><use href="#i-square"/></svg></button>
+          <button class="win-btn close" type="button" tabindex="-1" title="Close"><svg class="ico"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+    </header>
+
+    <div class="content-frame" id="contentFrame">
+      <div class="page-scroll" id="pageScroll">
+        <section class="page page-site" data-page="quiet" hidden></section>
+        <section class="page page-site" data-page="field" hidden></section>
+        <section class="page page-start" data-page="start" hidden>
+          <div class="start-wrap">
+            <div class="start-mark"><svg class="ico"><use href="#i-wave"/></svg></div>
+            <h1 class="start-greeting" id="startGreeting">Good evening</h1>
+            <p class="start-sub">Where would you like to go?</p>
+            <form class="start-search" id="startSearch">
+              <svg class="ico"><use href="#i-search"/></svg>
+              <input type="text" id="startSearchInput" placeholder="Search or enter address" autocomplete="off" spellcheck="false">
+              <kbd> ↵ </kbd>
+            </form>
+            <button class="continue-card" id="continueReading" type="button">
+              <span class="favicon fav-slowweb">s</span>
+              <span class="continue-text"><span class="continue-kicker">Continue reading</span><span class="continue-title">The quiet web is being rebuilt, one calm window at a time</span></span>
+              <svg class="ico ico-sm"><use href="#i-up-right"/></svg>
+            </button>
+            <p class="start-foot">Aqura — a calmer way to browse</p>
+          </div>
+        </section>
+      </div>
+
+      <div class="link-status" id="linkStatus" hidden></div>
+
+      <div class="zap-cursor-tag" id="zapCursorTag" hidden></div>
+
+      <div class="zap-bar" id="zapBar" hidden>
+        <div class="zap-modes" role="group" aria-label="Mode">
+          <button type="button" id="modeZap" class="active" title="Remove elements from this site">Zap</button>
+          <button type="button" id="modeFocus" title="Spotlight a single element">Focus</button>
+        </div>
+        <span class="zap-helper" id="zapHelper">Click an element to remove it</span>
+        <div class="zap-chips" id="zapChips"></div>
+        <button class="zap-done" id="zapDone" type="button">Done</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Glance -->
+  <div class="glance-backdrop" id="glanceBackdrop" hidden></div>
+  <div class="glance-layer" id="glanceLayer" hidden>
+    <div class="glance-card" id="glanceCard" role="dialog" aria-modal="true" aria-label="Glance preview">
+      <div class="glance-preview" id="glancePreview"></div>
+    </div>
+    <div class="glance-actions" id="glanceActions">
+      <button class="glance-action" id="glanceOpen" type="button" title="Open in a new tab" aria-label="Open in a new tab">
+        <svg class="ico"><use href="#i-up-right"/></svg>
+        <span class="action-tip">Open in tab</span>
+      </button>
+      <button class="glance-action" id="glanceCopy" type="button" title="Copy link" aria-label="Copy link">
+        <svg class="ico"><use href="#i-link"/></svg>
+        <span class="action-tip">Copy link</span>
+      </button>
+      <button class="glance-action close" id="glanceClose" type="button" title="Close (Esc)" aria-label="Close Glance">
+        <svg class="ico"><use href="#i-close"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Boosts panel -->
+  <section class="boost-panel" id="boostPanel" hidden aria-label="Boosts">
+    <header class="boost-head">
+      <span class="favicon fav-slowweb">s</span>
+      <div class="boost-title"><strong id="boostHost">theslowweb.studio</strong><span>Boost</span></div>
+      <button class="icon-btn" id="boostClose" type="button" title="Close" aria-label="Close Boosts"><svg class="ico ico-sm"><use href="#i-close"/></svg></button>
+    </header>
+
+    <div class="boost-scroll" id="boostScroll">
+      <div class="boost-view" id="boostMain">
+        <div class="conic-card" id="conicCard" title="Drag the dot to shift hue and saturation">
+          <div class="conic-bg"></div>
+          <div class="conic-frost"></div>
+          <span class="conic-pill"><span class="conic-dot"></span> Magic color</span>
+          <button class="conic-reset" id="colorReset" type="button">Reset</button>
+          <div class="picker-dot" id="pickerDot" role="slider" aria-label="Hue and saturation" tabindex="0"></div>
+        </div>
+
+        <div class="slider-rows">
+          <div class="slider-row">
+            <label for="rHue">Hue</label>
+            <input type="range" id="rHue" min="0" max="360" step="1" value="0">
+            <output id="oHue" for="rHue">0°</output>
+          </div>
+          <div class="slider-row">
+            <label for="rSat">Saturation</label>
+            <input type="range" id="rSat" min="0" max="200" step="1" value="100">
+            <output id="oSat" for="rSat">100%</output>
+          </div>
+          <div class="slider-row">
+            <label for="rBright">Brightness</label>
+            <input type="range" id="rBright" min="20" max="180" step="1" value="100">
+            <output id="oBright" for="rBright">100%</output>
+          </div>
+          <div class="slider-row">
+            <label for="rContrast">Contrast</label>
+            <input type="range" id="rContrast" min="20" max="180" step="1" value="100">
+            <output id="oContrast" for="rContrast">100%</output>
+          </div>
+          <label class="switch-row" for="smartInvert">
+            <span><span class="switch-label">Smart invert</span><span class="switch-desc">Flips lightness, keeps photos as they are</span></span>
+            <input type="checkbox" id="smartInvert">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </div>
+
+        <div class="section-label">Clean up this page</div>
+        <div class="boost-buttons">
+          <button class="boost-big" id="btnZap" type="button">
+            <svg class="ico"><use href="#i-zap"/></svg>
+            <span class="boost-big-label">Zap element</span>
+            <span class="count" id="zapCountLabel">0</span>
+          </button>
+          <button class="boost-big" id="btnFocus" type="button">
+            <svg class="ico"><use href="#i-focus"/></svg>
+            <span class="boost-big-label">Focus mode</span>
+            <span class="count" id="focusCountLabel">0</span>
+          </button>
+          <button class="boost-big" id="btnCode" type="button">
+            <svg class="ico"><use href="#i-code"/></svg>
+            <span class="boost-big-label">Custom CSS</span>
+            <span class="count" id="cssCountLabel">0 rules</span>
+          </button>
+        </div>
+
+        <div class="boost-lists" id="boostLists"></div>
+        <p class="boost-hint">Magic color previews here; in Aqura it is painted directly, so photos and video stay untouched.</p>
+      </div>
+
+      <div class="boost-view" id="boostCode" hidden>
+        <div class="code-head">
+          <button class="code-back" id="codeBack" type="button" title="Back"><svg class="ico ico-sm"><use href="#i-back"/></svg></button>
+          <span class="code-title">Custom CSS</span>
+          <span class="code-site" id="codeSite">theslowweb.studio</span>
+        </div>
+        <div class="code-wrap">
+          <div class="code-gutter" id="codeGutter" aria-hidden="true">1</div>
+          <textarea id="cssInput" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="/* Runs only on this site. */"></textarea>
+        </div>
+        <p class="boost-hint code-hint">Selectors match this page. Changes apply on save, for this site only.</p>
+      </div>
+    </div>
+
+    <footer class="boost-foot">
+      <span class="boost-save-state" id="boostSaveState">Saved to this site</span>
+      <button class="btn-ghost" id="boostCancel" type="button">Cancel</button>
+      <button class="btn-primary" id="boostSave" type="button">Save Boost</button>
+    </footer>
+  </section>
+
+  <!-- Appearance popover -->
+  <section class="popover appearance" id="appearancePop" hidden aria-label="Appearance">
+    <header class="pop-head">
+      <span class="pop-title">Appearance</span>
+      <button class="pop-close" type="button" data-close-pop aria-label="Close"><svg class="ico ico-sm"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="pop-label">Mode</div>
+    <div class="segmented" id="themeMode" role="group" aria-label="Theme mode">
+      <button type="button" data-mode="system" aria-pressed="true">System</button>
+      <button type="button" data-mode="light" aria-pressed="false">Light</button>
+      <button type="button" data-mode="dark" aria-pressed="false">Dark</button>
+    </div>
+    <div class="pop-label">Accent color</div>
+    <div class="swatches" id="accentSwatches" role="group" aria-label="Accent color">
+      <button class="swatch" type="button" data-accent="#2563eb" style="--sw:#2563eb" aria-label="Blue" aria-pressed="true" title="Blue"></button>
+      <button class="swatch" type="button" data-accent="#7c3aed" style="--sw:#7c3aed" aria-label="Violet" aria-pressed="false" title="Violet"></button>
+      <button class="swatch" type="button" data-accent="#db2777" style="--sw:#db2777" aria-label="Pink" aria-pressed="false" title="Pink"></button>
+      <button class="swatch" type="button" data-accent="#ea580c" style="--sw:#ea580c" aria-label="Orange" aria-pressed="false" title="Orange"></button>
+      <button class="swatch" type="button" data-accent="#059669" style="--sw:#059669" aria-label="Green" aria-pressed="false" title="Green"></button>
+      <button class="swatch none" type="button" data-accent="none" aria-label="No accent" aria-pressed="false" title="None"></button>
+    </div>
+    <div class="pop-divider"></div>
+    <label class="pop-toggle-row" for="glanceToggle">
+      <span><span class="pop-toggle-title">Glance previews</span><span class="pop-toggle-desc">Peek at links without leaving the page</span></span>
+      <input type="checkbox" id="glanceToggle" checked>
+      <span class="switch" aria-hidden="true"></span>
+    </label>
+  </section>
+
+  <!-- Help popover -->
+  <section class="popover shortcuts" id="helpPop" hidden aria-label="Tips">
+    <header class="pop-head">
+      <span class="pop-title">Try it</span>
+      <button class="pop-close" type="button" data-close-pop aria-label="Close"><svg class="ico ico-sm"><use href="#i-close"/></svg></button>
+    </header>
+    <ul class="tips">
+      <li><span class="tip-ico"><svg class="ico ico-sm"><use href="#i-glance"/></svg></span><span><strong>Glance</strong>Click the underlined story link, or Shift+click it.</span></li>
+      <li><span class="tip-ico"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg></span><span><strong>Boosts</strong>Open the Boost button in the address bar, or right-click the page.</span></li>
+      <li><span class="tip-ico"><svg class="ico ico-sm"><use href="#i-zap"/></svg></span><span><strong>Zap &amp; Focus</strong>Remove clutter, or spotlight one element. Done keeps it.</span></li>
+      <li><span class="tip-ico"><svg class="ico ico-sm"><use href="#i-sliders"/></svg></span><span><strong>Appearance</strong>Theme, accent color, and Glance live behind the sliders at the bottom of the sidebar.</span></li>
+    </ul>
+  </section>
+
+  <div class="context-menu" id="contextMenu" role="menu" hidden></div>
+  <div class="toast" id="toast" role="status" hidden></div>
+</div>
+
+<!-- Article templates -->
+
+<template id="tplQuiet">
+  <div class="site">
+    <header class="site-nav">
+      <span class="brand"><span class="brand-mark">s</span>The Slow Web</span>
+      <nav class="site-links" aria-label="Sections"><span>Essays</span><span>Notes</span><span>About</span></nav>
+      <button class="subscribe" type="button" data-demo="subscribe">Subscribe</button>
+    </header>
+    <div class="article-grid">
+      <article class="article">
+        <p class="eyebrow">Essay <span class="sep">·</span> 8 min read</p>
+        <h1 class="headline">The quiet web is being rebuilt, one calm window at a time</h1>
+        <p class="deck">A new generation of browsers is treating attention as something worth protecting — and borrowing the best ideas from the apps we already love.</p>
+        <div class="byline"><span class="avatar">MC</span><span><strong>Mara Chen</strong> <span class="sep">·</span> December 18, 2026</span></div>
+        <figure class="hero">
+          <svg viewBox="0 0 1200 520" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A luminous browser window floating over calm water at dusk">
+            <defs>
+              <linearGradient id="q-sky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#0a1430"/>
+                <stop offset=".42" stop-color="#263a66"/>
+                <stop offset=".72" stop-color="#b56a7d"/>
+                <stop offset=".92" stop-color="#f4b183"/>
+                <stop offset="1" stop-color="#ffd9ad"/>
+              </linearGradient>
+              <radialGradient id="q-sun" cx=".5" cy=".5" r=".5">
+                <stop offset="0" stop-color="#fff3d6"/>
+                <stop offset=".5" stop-color="#ffd9a3"/>
+                <stop offset="1" stop-color="#ffb46b" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="q-water" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#2c3f66"/>
+                <stop offset=".5" stop-color="#162645"/>
+                <stop offset="1" stop-color="#0b1529"/>
+              </linearGradient>
+              <linearGradient id="q-win" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#fffdf8"/>
+                <stop offset="1" stop-color="#f6e7d2"/>
+              </linearGradient>
+              <radialGradient id="q-glow" cx=".5" cy=".5" r=".5">
+                <stop offset="0" stop-color="#ffd9a3" stop-opacity=".7"/>
+                <stop offset="1" stop-color="#ffd9a3" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="q-accent" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#f97316"/>
+                <stop offset="1" stop-color="#be123c"/>
+              </linearGradient>
+              <filter id="q-soft" x="-40%" y="-40%" width="180%" height="180%">
+                <feGaussianBlur stdDeviation="22"/>
+              </filter>
+              <filter id="q-grain">
+                <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/>
+                <feColorMatrix type="saturate" values="0"/>
+                <feComponentTransfer><feFuncA type="linear" slope=".08"/></feComponentTransfer>
+              </filter>
+            </defs>
+            <rect width="1200" height="520" fill="url(#q-sky)"/>
+            <circle cx="830" cy="292" r="250" fill="url(#q-sun)" opacity=".6"/>
+            <circle cx="830" cy="292" r="74" fill="#ffe6c2"/>
+            <g fill="none" stroke="#ffd2b0" stroke-linecap="round" opacity=".45">
+              <path d="M120 150h190" stroke-width="2"/>
+              <path d="M260 176h140" stroke-width="1.5" opacity=".7"/>
+              <path d="M880 110h210" stroke-width="2"/>
+              <path d="M980 138h120" stroke-width="1.5" opacity=".7"/>
+            </g>
+            <g fill="none" stroke="#182240" stroke-width="2.4" stroke-linecap="round" opacity=".75">
+              <path d="M560 118c8-8 15-8 22-1 7-7 14-7 22 1"/>
+              <path d="M620 92c6-6 11-6 16-1 5-5 10-5 16 1"/>
+              <path d="M500 152c5-5 10-5 15-1 5-4 10-4 15 1"/>
+            </g>
+            <path d="M0 330c140-34 250-50 360-34 130 19 230 46 380 34 160-13 300-48 460-24v214H0z" fill="#1d2c50"/>
+            <path d="M0 372c190-28 310-12 470 6 170 19 330 22 510-12 90-17 160-20 220-14v168H0z" fill="#13203b"/>
+            <rect y="356" width="1200" height="164" fill="url(#q-water)"/>
+            <g fill="#ffd9a3" opacity=".35">
+              <ellipse cx="830" cy="378" rx="90" ry="4"/>
+              <ellipse cx="832" cy="398" rx="60" ry="3"/>
+              <ellipse cx="828" cy="420" rx="36" ry="2.5"/>
+              <ellipse cx="830" cy="446" rx="20" ry="2"/>
+            </g>
+            <circle cx="420" cy="228" r="170" fill="url(#q-glow)" filter="url(#q-soft)"/>
+            <g transform="translate(310 150)">
+              <rect width="230" height="148" rx="28" fill="#0a1226" opacity=".35" transform="translate(0 16)" filter="url(#q-soft)"/>
+              <rect width="230" height="148" rx="28" fill="url(#q-win)"/>
+              <rect x="1" y="1" width="228" height="146" rx="27" fill="none" stroke="#fff" stroke-opacity=".7"/>
+              <circle cx="30" cy="28" r="5" fill="#f97316"/>
+              <circle cx="48" cy="28" r="5" fill="#f4b183" opacity=".8"/>
+              <circle cx="66" cy="28" r="5" fill="#d9d2c6"/>
+              <rect x="26" y="54" width="178" height="12" rx="6" fill="#2b2a33" opacity=".85"/>
+              <rect x="26" y="78" width="128" height="9" rx="4.5" fill="#8d867c" opacity=".55"/>
+              <rect x="26" y="96" width="150" height="9" rx="4.5" fill="#8d867c" opacity=".38"/>
+              <rect x="26" y="114" width="92" height="9" rx="4.5" fill="#8d867c" opacity=".28"/>
+              <circle cx="186" cy="60" r="17" fill="url(#q-accent)"/>
+              <path d="M178 60c3-5 6-5 8-1s6 4 8 1M178 66c3-5 6-5 8-1s6 4 8 1" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+            </g>
+            <g opacity=".22" fill="#ffd9a3">
+              <rect x="330" y="374" width="180" height="5" rx="2.5"/>
+              <rect x="352" y="394" width="136" height="4" rx="2"/>
+              <rect x="378" y="414" width="84" height="3.5" rx="1.75"/>
+            </g>
+            <g fill="none" stroke="#8fa2c8" stroke-linecap="round" opacity=".32">
+              <path d="M60 466c60-10 120-10 180 0" stroke-width="2"/>
+              <path d="M640 488c90-12 170-12 250 0" stroke-width="2"/>
+              <path d="M950 458c50-8 110-8 170 0" stroke-width="1.6"/>
+            </g>
+            <rect width="1200" height="520" filter="url(#q-grain)" opacity=".55"/>
+          </svg>
+        </figure>
+        <div class="prose">
+          <p>For most of the last decade, the browser has been in a contest for your attention that you never agreed to enter. Tabs multiplied. Notifications stacked up. Every new start page arrived with a news feed, a weather widget, and three things to buy.</p>
+          <p>The reaction, when it came, was quiet. A handful of independent designers began asking a simpler question: what if the window got out of the way? What if a preview opened only when summoned, and a distracting element could disappear with a single click?</p>
+          <blockquote class="pull">“The best interface is not the one with the fewest buttons. It is the one that knows when to be absent.”</blockquote>
+          <p>That idea is now shaping a new class of browsers. Spaces hold your projects. Sites can be restyled or pared back to the things worth keeping. Links open in a passing glance instead of a permanent tab. <a class="glance-link js-glance" data-glance="field" data-url="theslowweb.studio/essays/field-guide" href="#">Read the full story <span class="arr" aria-hidden="true">→</span></a></p>
+          <aside class="ad-card" id="sponsored" data-selector="#sponsored">
+            <span class="ad-flag">Sponsored</span>
+            <div class="ad-body">
+              <div class="ad-burst" aria-hidden="true">⚡</div>
+              <div>
+                <h3>Is your browser slowing you down?</h3>
+                <p>MegaVPN Turbo claims to speed up your Wi-Fi by 300%*. Limited time only!</p>
+              </div>
+            </div>
+            <div class="ad-foot"><button class="ad-cta" type="button" data-demo="ad">Claim offer</button><span class="ad-fine">*Definitely real science.</span></div>
+          </aside>
+          <p>None of this is about minimalism for its own sake. It is about giving the page back its shape: a single column of text, a clear place to click, and the confidence to leave the rest alone. Tools like Boosts let a reader remove what annoys them and keep what matters, permanently and per site.</p>
+          <p>Software, in this view, is a room. The good ones are not empty — they are simply arranged so you can hear yourself think.</p>
+        </div>
+      </article>
+      <aside class="site-rail" aria-label="More from The Slow Web">
+        <div class="rail-widget" id="most-read" data-selector="#most-read">
+          <div class="rail-head">Most read</div>
+          <ol class="rail-list">
+            <li>
+              <span class="rail-num">01</span>
+              <a class="rail-link js-glance" data-glance="field" data-url="theslowweb.studio/essays/field-guide" href="#">
+                <span class="rail-title">A field guide to calmer software</span>
+                <span class="rail-meta">12 min</span>
+              </a>
+            </li>
+            <li>
+              <span class="rail-num">02</span>
+              <a class="rail-link js-glance" data-glance="quiet" data-url="theslowweb.studio/essays/quiet-web" href="#">
+                <span class="rail-title">The quiet web is being rebuilt</span>
+                <span class="rail-meta">8 min</span>
+              </a>
+            </li>
+          </ol>
+        </div>
+        <div class="rail-widget rail-note">
+          <div class="rail-head">From the notebook</div>
+          <p class="rail-quote">“Attention is the rarest and purest form of generosity.”</p>
+          <span class="rail-src">— Simone Weil</span>
+        </div>
+      </aside>
+    </div>
+    <footer class="site-footer">
+      <span class="footer-brand"><span class="brand-mark small">s</span> The Slow Web</span>
+      <span class="footer-blurb">Independent essays on design, attention, and the tools we live in.</span>
+      <span class="footer-copy">© 2026</span>
+    </footer>
+  </div>
+</template>
+
+<template id="tplField">
+  <div class="site">
+    <header class="site-nav">
+      <span class="brand"><span class="brand-mark">s</span>The Slow Web</span>
+      <nav class="site-links" aria-label="Sections"><span>Essays</span><span>Notes</span><span>About</span></nav>
+      <button class="subscribe" type="button" data-demo="subscribe">Subscribe</button>
+    </header>
+    <div class="article-grid">
+      <article class="article">
+        <p class="eyebrow">Guide <span class="sep">·</span> 12 min read</p>
+        <h1 class="headline">A field guide to calmer software</h1>
+        <p class="deck">Nine small design decisions that make a browser feel quieter — and why they matter more than any feature list.</p>
+        <div class="byline"><span class="avatar">MC</span><span><strong>Mara Chen</strong> <span class="sep">·</span> December 12, 2026</span></div>
+        <figure class="hero">
+          <svg viewBox="0 0 1200 520" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A calm teal dawn over layered hills with a floating browser window">
+            <defs>
+              <linearGradient id="f-sky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#071c2a"/>
+                <stop offset=".45" stop-color="#12414f"/>
+                <stop offset=".76" stop-color="#3f7f7c"/>
+                <stop offset=".93" stop-color="#f0bd84"/>
+                <stop offset="1" stop-color="#ffe3b8"/>
+              </linearGradient>
+              <radialGradient id="f-sun" cx=".5" cy=".5" r=".5">
+                <stop offset="0" stop-color="#fff1d2"/>
+                <stop offset=".55" stop-color="#ffd595"/>
+                <stop offset="1" stop-color="#ffb46b" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="f-water" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#134250"/>
+                <stop offset=".55" stop-color="#0b2a36"/>
+                <stop offset="1" stop-color="#061821"/>
+              </linearGradient>
+              <linearGradient id="f-win" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#fffdf8"/>
+                <stop offset="1" stop-color="#e9f1e8"/>
+              </linearGradient>
+              <radialGradient id="f-glow" cx=".5" cy=".5" r=".5">
+                <stop offset="0" stop-color="#ffe0ad" stop-opacity=".55"/>
+                <stop offset="1" stop-color="#ffe0ad" stop-opacity="0"/>
+              </radialGradient>
+              <filter id="f-soft" x="-40%" y="-40%" width="180%" height="180%">
+                <feGaussianBlur stdDeviation="22"/>
+              </filter>
+              <filter id="f-grain">
+                <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/>
+                <feColorMatrix type="saturate" values="0"/>
+                <feComponentTransfer><feFuncA type="linear" slope=".08"/></feComponentTransfer>
+              </filter>
+            </defs>
+            <rect width="1200" height="520" fill="url(#f-sky)"/>
+            <circle cx="380" cy="306" r="235" fill="url(#f-sun)" opacity=".6"/>
+            <circle cx="380" cy="306" r="68" fill="#ffe8c4"/>
+            <g fill="none" stroke="#cfe9df" stroke-linecap="round" opacity=".35">
+              <path d="M90 128h170" stroke-width="2"/>
+              <path d="M700 96h240" stroke-width="2"/>
+              <path d="M840 124h130" stroke-width="1.5" opacity=".7"/>
+              <path d="M550 162h110" stroke-width="1.5" opacity=".7"/>
+            </g>
+            <g fill="none" stroke="#0a2230" stroke-width="2.4" stroke-linecap="round" opacity=".7">
+              <path d="M520 118c8-8 15-8 22-1 7-7 14-7 22 1"/>
+              <path d="M580 94c6-6 11-6 16-1 5-5 10-5 16 1"/>
+            </g>
+            <path d="M0 318c150-46 270-58 400-34 150 28 260 42 400 26 140-17 260-34 400-10v220H0z" fill="#16404a"/>
+            <path d="M0 366c200-34 330-16 490 4 150 19 320 18 470-10 100-19 170-22 240-12v172H0z" fill="#0e2c36"/>
+            <rect y="362" width="1200" height="158" fill="url(#f-water)"/>
+            <g fill="#ffe0ad" opacity=".32">
+              <ellipse cx="380" cy="384" rx="86" ry="4"/>
+              <ellipse cx="382" cy="404" rx="58" ry="3"/>
+              <ellipse cx="378" cy="426" rx="34" ry="2.5"/>
+              <ellipse cx="380" cy="450" rx="18" ry="2"/>
+            </g>
+            <circle cx="780" cy="220" r="170" fill="url(#f-glow)" filter="url(#f-soft)"/>
+            <g transform="translate(668 140)">
+              <rect width="230" height="150" rx="28" fill="#04121a" opacity=".35" transform="translate(0 16)" filter="url(#f-soft)"/>
+              <rect width="230" height="150" rx="28" fill="url(#f-win)"/>
+              <rect x="1" y="1" width="228" height="148" rx="27" fill="none" stroke="#fff" stroke-opacity=".7"/>
+              <circle cx="30" cy="28" r="5" fill="#0f766e"/>
+              <circle cx="48" cy="28" r="5" fill="#5eaa9a" opacity=".8"/>
+              <circle cx="66" cy="28" r="5" fill="#cfdcd5"/>
+              <rect x="26" y="54" width="178" height="12" rx="6" fill="#1f2d2c" opacity=".85"/>
+              <rect x="26" y="78" width="142" height="9" rx="4.5" fill="#6f827d" opacity=".55"/>
+              <rect x="26" y="96" width="120" height="9" rx="4.5" fill="#6f827d" opacity=".4"/>
+              <rect x="26" y="114" width="156" height="9" rx="4.5" fill="#6f827d" opacity=".28"/>
+              <circle cx="186" cy="62" r="17" fill="#0f766e"/>
+              <path d="M178 62c3-5 6-5 8-1s6 4 8 1M178 68c3-5 6-5 8-1s6 4 8 1" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+            </g>
+            <g opacity=".2" fill="#ffe0ad">
+              <rect x="690" y="372" width="186" height="5" rx="2.5"/>
+              <rect x="712" y="392" width="142" height="4" rx="2"/>
+              <rect x="740" y="412" width="86" height="3.5" rx="1.75"/>
+            </g>
+            <g fill="none" stroke="#8fc2b6" stroke-linecap="round" opacity=".3">
+              <path d="M60 470c60-10 120-10 180 0" stroke-width="2"/>
+              <path d="M900 462c60-9 120-9 180 0" stroke-width="2"/>
+              <path d="M520 490c80-11 160-11 240 0" stroke-width="1.6"/>
+            </g>
+            <rect width="1200" height="520" filter="url(#f-grain)" opacity=".55"/>
+          </svg>
+        </figure>
+        <div class="prose">
+          <p>Calm software rarely announces itself. It shows up as a little less noise, a shorter menu, a window that waits to be asked. After a week with a browser built this way, going back feels like walking into a room with every light left on.</p>
+          <h3><span>01</span> Let the chrome recede</h3>
+          <p>The frame should hold the page, not compete with it. One quiet surface, a handful of icons, and enough contrast to read at a glance. Anything that does not help you navigate belongs one click away.</p>
+          <h3><span>02</span> Preview before you commit</h3>
+          <p>Most links are not worth a tab. A good glance shows the destination over the current page, sized to be read, with one obvious way to open it properly and one to let it go.</p>
+          <blockquote class="pull">“A tab is a promise to come back. Most links are only a question.”</blockquote>
+          <h3><span>03</span> Give people a way to say no</h3>
+          <p>Every page has something you would rather not see again — a banner, a widget, a floating chat bubble. A zapper turns that irritation into a single click, and a boost remembers the decision for next time.</p>
+          <h3><span>04</span> Keep what you choose</h3>
+          <p>Personalization works best when it is visible and reversible. Fonts, colors, removed elements: show them in one place, let them be reset, and never let a tweak quietly break the site underneath.</p>
+          <p>None of these ideas are new. They are simply easier to notice when a browser is built around them. If you want the shorter argument, <a class="glance-link js-glance" data-glance="quiet" data-url="theslowweb.studio/essays/quiet-web" href="#">go back to the original essay <span class="arr" aria-hidden="true">→</span></a> in a Glance preview.</p>
+        </div>
+      </article>
+      <aside class="site-rail" aria-label="About this guide">
+        <div class="rail-widget" id="in-this-guide" data-selector="#in-this-guide">
+          <div class="rail-head">In this guide</div>
+          <ul class="rail-toc">
+            <li><span>01</span> Let the chrome recede</li>
+            <li><span>02</span> Preview before you commit</li>
+            <li><span>03</span> Give people a way to say no</li>
+            <li><span>04</span> Keep what you choose</li>
+          </ul>
+        </div>
+        <div class="rail-widget rail-note">
+          <div class="rail-head">Worth keeping</div>
+          <p class="rail-quote">“Simplicity is not the absence of clutter; it is the presence of clarity.”</p>
+          <span class="rail-src">— The Slow Web, field notes</span>
+        </div>
+      </aside>
+    </div>
+    <footer class="site-footer">
+      <span class="footer-brand"><span class="brand-mark small">s</span> The Slow Web</span>
+      <span class="footer-blurb">Independent essays on design, attention, and the tools we live in.</span>
+      <span class="footer-copy">© 2026</span>
+    </footer>
+  </div>
+</template>
+
+<script src="ui-mockup.js"></script>
 </body>
 </html>
